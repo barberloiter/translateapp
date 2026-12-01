@@ -1,0 +1,68 @@
+Name:           translateapp
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Wayland translator with selection popup, terminal UI and screenshot OCR
+License:        MIT
+URL:            https://github.com/barberloiter/translateapp
+Source0:        %{name}-%{version}.tar.gz
+
+BuildRequires:  rust >= 1.85
+BuildRequires:  cargo
+BuildRequires:  gcc
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  fontconfig-devel
+BuildRequires:  freetype-devel
+BuildRequires:  wayland-devel
+BuildRequires:  libxkbcommon-devel
+BuildRequires:  mesa-libEGL-devel
+BuildRequires:  mesa-libGL-devel
+
+Requires:       wl-clipboard
+Requires:       curl >= 7.87
+Requires:       wtype
+Requires:       tesseract
+Recommends:     spectacle
+Recommends:     xdg-desktop-portal
+Recommends:     xdg-desktop-portal-kde
+Recommends:     speech-dispatcher
+Recommends:     tesseract-langpack-chi_sim
+Recommends:     tesseract-langpack-eng
+Recommends:     konsole
+
+%global debug_package %{nil}
+%global __strip /bin/true
+
+%description
+TranslateApp is a Wayland translation helper with three parts: a resident
+backend, a terminal UI and an on-demand selection popup. It supports
+selection, input and screenshot-OCR translation, multiple translation
+providers, TTS and favorites.
+
+%prep
+%autosetup
+
+%build
+cargo build --release --locked
+
+%install
+rm -rf %{buildroot}
+install -Dm755 target/release/translateapp      %{buildroot}%{_bindir}/translateapp
+install -Dm755 target/release/translateapp-tui  %{buildroot}%{_bindir}/translateapp-tui
+install -Dm755 target/release/translateapp-popup %{buildroot}%{_bindir}/translateapp-popup
+install -Dm644 data/translateapp.desktop        %{buildroot}%{_datadir}/applications/translateapp.desktop
+install -Dm644 data/translateapp-autostart.desktop %{buildroot}%{_sysconfdir}/xdg/autostart/translateapp.desktop
+install -Dm644 data/translateapp.svg            %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/translateapp.svg
+
+%files
+%{_bindir}/translateapp
+%{_bindir}/translateapp-tui
+%{_bindir}/translateapp-popup
+%{_datadir}/applications/translateapp.desktop
+%{_datadir}/icons/hicolor/scalable/apps/translateapp.svg
+%config(noreplace) %{_sysconfdir}/xdg/autostart/translateapp.desktop
+%license LICENSE
+%doc README.md
+
+%changelog
+* Tue Dec 01 2026 translateapp contributors <barberloiter@users.noreply.github.com> - 0.1.0-1
+- Initial package

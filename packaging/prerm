@@ -1,0 +1,9 @@
+#!/bin/sh
+# 卸载/升级前先结束正在运行的常驻进程和弹窗进程。
+set -e
+if command -v pkill >/dev/null 2>&1; then
+    pkill -x translateapp-popup 2>/dev/null || true
+    pkill -x translateapp-tui 2>/dev/null || true
+    pkill -x translateapp 2>/dev/null || true
+fi
+exit 0

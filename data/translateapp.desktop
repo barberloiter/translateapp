@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=TranslateApp
+GenericName=Translator
+Comment=Lightweight selection, input and screenshot translator
+Exec=translateapp tui
+Icon=translateapp
+Terminal=true
+Categories=Utility;
+Keywords=translate;ocr;dictionary;
+Actions=Settings;
+StartupNotify=false
+
+[Desktop Action Settings]
+Name=Settings
+Exec=translateapp tui --settings

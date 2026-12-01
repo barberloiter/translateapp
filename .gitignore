@@ -1,0 +1,29 @@
+# 构建输出 / build outputs
+/target/
+/dist/
+/docs/
+*.deb
+*.rpm
+*.AppImage
+*.AppDir/
+
+# 临时文件 / temporary files
+/.screenshots/
+*.log
+*.tmp
+*.pid
+*.swp
+*~
+.DS_Store
+
+# 本地配置与密钥 / local configuration and secrets
+config.toml
+*.local.toml
+.env
+.env.*
+*.key
+*.pem
+
+# 编辑器 / editors
+.idea/
+.vscode/

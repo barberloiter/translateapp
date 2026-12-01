@@ -1,0 +1,328 @@
+import { ScrollView } from "std-widgets.slint";
+
+// 底栏动作按钮：线性图标 + 文字，终端风格。
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> filled: false;
+    in property <color> tint: #b9c0cc;
+    callback clicked();
+
+    height: 28px;
+    width: 104px;
+    border-radius: 7px;
+    background: touch.has-hover ? #ffffff12 : transparent;
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 7px;
+        alignment: center;
+
+        Path {
+            width: 17px;
+            height: 17px;
+            viewbox-width: 18;
+            viewbox-height: 18;
+            fill: root.filled ? root.tint : transparent;
+            stroke: root.tint;
+            stroke-width: 1.4px;
+            commands: root.icon;
+        }
+
+        Text {
+            text: root.label;
+            color: root.tint;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <length> glyph-size: 16px;
+    callback clicked();
+
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: touch.has-hover ? #ffffff14 : transparent;
+
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        text: root.glyph;
+        color: #8f97a5;
+        font-size: root.glyph-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component TranslatePopup inherits Window {
+    title: "TranslateApp";
+    width: 640px;
+    height: popup-height;
+    no-frame: true;
+    background: transparent;
+    always-on-top: true;
+    default-font-family: "Noto Sans CJK SC";
+
+    // 由 Rust 按内容高度设置；直接 set_size 在 Wayland 下不会更新根元素高度，
+    // 会把底栏算到窗口外。
+    in property <length> popup-height: 420px;
+
+    in property <string> source-lang-name: "";
+    in property <string> target-lang-name: "";
+    in property <string> source-text: "";
+    in property <string> result-text: "";
+    in property <string> provider-text: "";
+    in property <string> status-text: "";
+    in property <bool> busy: false;
+    in property <bool> error: false;
+    in property <bool> favorited: false;
+    // 文案由 Rust 按界面语言下发，Slint 侧不持有可翻译文本。
+    in property <string> busy-text: "Translating…";
+    in property <string> copy-label: "Copy";
+    in property <string> replace-label: "Replace";
+    in property <string> speak-label: "Speak";
+    in property <string> favorite-label: "Save";
+
+    callback swap-requested();
+    callback copy-requested();
+    callback replace-requested();
+    callback speak-requested();
+    callback favorite-requested();
+    callback close-requested();
+    // 窗口失去焦点（单击其他窗口/页面）时触发。
+    callback deactivated();
+
+    // 把焦点交给这个 FocusScope：窗口失活时会收到 focus_lost，
+    // 用来实现“点其他窗口自动关闭”。
+    public function grab-focus() {
+        fs.focus();
+    }
+
+    fs := FocusScope {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+
+        focus_lost => {
+            root.deactivated();
+        }
+
+        // 带内边距的圆角卡片；内部用绝对定位，避免嵌套布局把底栏挤出窗口。
+        card := Rectangle {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            border-radius: 16px;
+            background: #1d2025;
+            border-width: 1px;
+            border-color: #3a3f47;
+            clip: true;
+
+        // 顶部：语言对 + 互换 + 关闭
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 52px;
+            padding-left: 22px;
+            padding-right: 14px;
+            spacing: 9px;
+            alignment: start;
+
+            Text {
+                text: root.source-lang-name;
+                color: #c9ced8;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+
+            IconButton {
+                glyph: "⇄";
+                glyph-size: 17px;
+                clicked => {
+                    root.swap-requested();
+                }
+            }
+
+            Text {
+                text: root.target-lang-name;
+                color: #c9ced8;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 1px;
+            }
+
+            Text {
+                text: root.provider-text;
+                color: #5f6775;
+                font-size: 10px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            IconButton {
+                glyph: "×";
+                glyph-size: 18px;
+                clicked => {
+                    root.close-requested();
+                }
+            }
+        }
+
+        Rectangle {
+            x: 0;
+            y: 52px;
+            width: 100%;
+            height: 1px;
+            background: #2b2f36;
+        }
+
+        // 正文：原文（左侧竖线）+ 大字译文
+        ScrollView {
+            x: 0;
+            y: 53px;
+            width: 100%;
+            height: card.height - 112px;
+
+            VerticalLayout {
+                alignment: start;
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 18px;
+                padding-bottom: 16px;
+                spacing: 20px;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 14px;
+
+                    Rectangle {
+                        width: 3px;
+                        min-height: 18px;
+                        border-radius: 2px;
+                        background: #5b6cff;
+                    }
+
+                    Text {
+                        text: root.source-text == "" ? " " : root.source-text;
+                        color: #8b929e;
+                        font-size: 15px;
+                        wrap: char-wrap;
+                        horizontal-stretch: 1;
+                        vertical-alignment: top;
+                    }
+                }
+
+                Text {
+                    text: root.busy ? root.busy-text : (root.result-text == "" ? " " : root.result-text);
+                    color: root.busy ? #6f7787 : (root.error ? #ff9a9a : #f2f4f8);
+                    font-size: 24px;
+                    font-weight: 500;
+                    wrap: char-wrap;
+                    vertical-alignment: top;
+                }
+            }
+        }
+
+        Rectangle {
+            x: 0;
+            y: card.height - 59px;
+            width: 100%;
+            height: 1px;
+            background: #2b2f36;
+        }
+
+        // 底栏：复制 / 替换 / 朗读 / 收藏
+        HorizontalLayout {
+            x: 0;
+            y: card.height - 58px;
+            width: parent.width;
+            height: 58px;
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 24px;
+            alignment: start;
+
+            ActionButton {
+                label: root.copy-label;
+                icon: "M 6 6 L 15 6 L 15 15 L 6 15 Z M 12 3 L 3 3 L 3 12";
+                clicked => {
+                    root.copy-requested();
+                }
+            }
+
+            ActionButton {
+                label: root.replace-label;
+                icon: "M 3 6 L 14 6 M 11 3 L 14 6 L 11 9 M 15 12 L 4 12 M 7 9 L 4 12 L 7 15";
+                clicked => {
+                    root.replace-requested();
+                }
+            }
+
+            ActionButton {
+                label: root.speak-label;
+                icon: "M 3 7 L 6 7 L 10 3 L 10 15 L 6 11 L 3 11 Z M 12.5 6 C 14.5 7.2 14.5 10.8 12.5 12";
+                clicked => {
+                    root.speak-requested();
+                }
+            }
+
+            ActionButton {
+                width: 120px;
+                label: root.favorite-label;
+                icon: "M 9 2 L 11.2 7 L 16.6 7.6 L 12.4 11.1 L 13.7 16.4 L 9 13.5 L 4.3 16.4 L 5.6 11.1 L 1.4 7.6 L 6.8 7 Z";
+                filled: root.favorited;
+                tint: root.favorited ? #f2c94c : #b9c0cc;
+                clicked => {
+                    root.favorite-requested();
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 1px;
+            }
+
+            Text {
+                text: root.status-text;
+                color: #646c7a;
+                font-size: 11px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+}

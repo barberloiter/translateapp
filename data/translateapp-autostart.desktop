@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TranslateApp
+Comment=Start the TranslateApp backend at login
+Exec=translateapp
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

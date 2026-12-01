@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="#1d2025" stroke="#3a3f47" stroke-width="4"/>
+  <text x="34" y="86" font-family="Noto Sans CJK SC, sans-serif" font-size="58" fill="#7c9cff">文</text>
+  <text x="72" y="86" font-family="Noto Sans, sans-serif" font-size="58" fill="#e6e9ef">A</text>
+</svg>

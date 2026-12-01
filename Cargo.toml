@@ -1,0 +1,60 @@
+[package]
+name = "translateapp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Lightweight Linux translator (selection / input / screenshot OCR)"
+license = "MIT"
+repository = "https://github.com/barberloiter/translateapp"
+
+# 使用 Debian 13 自带的 rustc 1.85；让 cargo 按 MSRV 选择兼容的依赖版本。
+[workspace]
+resolver = "3"
+
+[dependencies]
+slint = { version = "=1.13.1", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "backend-winit-wayland",
+    # femtovg 走 GPU 合成，中文字体不会像软件渲染器那样膨胀内存；
+    # 保留 software 作为无 OpenGL 环境的回退。
+    "renderer-femtovg",
+    "renderer-software",
+    "compat-1-2",
+] }
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "sync",
+    "time",
+    "net",
+    "io-util",
+    "process",
+] }
+ashpd = { version = "0.12", features = ["tokio"] }
+zbus = "5"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+wl-clipboard-rs = "0.9"
+dirs = "5"
+ratatui = "0.29"
+crossterm = "0.28"
+tui-textarea = "0.7"
+# 4.2.x 依赖的 serde-saphyr 1.2+ 需要 rustc 1.89，而本项目锁定 1.85，因此使用 3.1.2。
+# 同时 Cargo.lock 将构建依赖 ignore 锁在 0.4.25：0.4.30 使用了 let-chains，需要 rustc 1.88。
+rust-i18n = "=3.1.2"
+
+[build-dependencies]
+slint-build = "=1.13.1"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

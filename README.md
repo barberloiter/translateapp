@@ -303,6 +303,7 @@ launch_mode = "window"
 - `source_lang`：源语言；`auto` 表示自动判断。
 - `ocr_langs`：Tesseract 语言串，例如 `chi_sim+eng`；需要安装对应语言包。
 - `providers`：翻译服务列表。**当前版本只使用第一个 `enabled = true` 的服务**，顺序即优先级；没有失败自动降级。
+- `send_lang_fields`：可选。本地 OpenAI 兼容 endpoint 默认会在请求体顶层附带 `source_lang`/`target_lang`，适用于会忽略 system prompt 的本地翻译服务；如果服务拒绝这两个字段，设为 `false`；远程兼容服务需要时设为 `true`。
 - `behavior.auto_speak`：翻译完成后自动朗读。
 - `behavior.auto_selection`：选区变化自动弹出翻译（默认关闭）。
 - `ui.language`：`auto`、`zh-CN`、`zh-TW`、`en`、`ja`、`ko`、`de`、`fr`、`es`、`ru`、`pt`。
@@ -746,6 +747,7 @@ Fields:
 - `source_lang`: source language; `auto` for detection.
 - `ocr_langs`: Tesseract language string, e.g. `chi_sim+eng`; install matching language packs.
 - `providers`: translation services. **Only the first entry with `enabled = true` is used**; there is no automatic failover.
+- `send_lang_fields`: optional. Local OpenAI-compatible endpoints automatically send top-level `source_lang`/`target_lang`, which helps translation servers that ignore system prompts. Set `false` if the server rejects these fields; set `true` for a remote server that needs them.
 - `behavior.auto_speak`: speak the translation automatically.
 - `behavior.auto_selection`: translate selection changes automatically (default off).
 - `ui.language`: `auto`, `zh-CN`, `zh-TW`, `en`, `ja`, `ko`, `de`, `fr`, `es`, `ru`, `pt`.

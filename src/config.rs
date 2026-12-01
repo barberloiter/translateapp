@@ -41,6 +41,10 @@ pub struct ProviderConfig {
     pub model: Option<String>,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// OpenAI 兼容请求体是否附带顶层的 source_lang / target_lang。
+    /// 留空时自动判断：本地 endpoint 默认开启，官方/远程服务默认关闭。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_lang_fields: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -118,6 +122,7 @@ impl Default for Config {
                 api_key: String::new(),
                 model: Some("gpt-4o-mini".into()),
                 enabled: true,
+                send_lang_fields: None,
             }],
             behavior: Behavior::default(),
             ui: Ui::default(),

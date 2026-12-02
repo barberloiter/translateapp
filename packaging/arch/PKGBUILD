@@ -1,6 +1,6 @@
 # Maintainer: translateapp contributors <barberloiter@users.noreply.github.com>
 pkgname=translateapp
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Wayland translator with selection popup, terminal UI and screenshot OCR"
 arch=('x86_64')
@@ -16,7 +16,7 @@ optdepends=(
 )
 makedepends=('rust' 'pkgconf' 'fontconfig' 'freetype2' 'wayland' 'libxkbcommon' 'mesa')
 source=("$pkgname-$pkgver.tar.gz")
-# Replace SKIP with the output of: sha256sum translateapp-0.1.0.tar.gz
+# Replace SKIP with the output of: sha256sum translateapp-0.2.0.tar.gz
 sha256sums=('SKIP')
 
 build() {

@@ -17,7 +17,7 @@ TranslateApp 由三个可执行文件组成：
 - `translateapp-tui`：终端界面（ratatui）。
 - `translateapp-popup`：划词弹窗（Slint），按需启动；关闭后保留 45 秒再退出。
 
-当前版本 `0.1.0`，仅在 **Debian 13 + KDE Plasma 6 Wayland** 上实测。**X11 未支持。**
+当前版本 `0.2.0`，仅在 **Debian 13 + KDE Plasma 6 Wayland** 上实测。**X11 未支持。**
 
 项目地址：<https://github.com/barberloiter/translateapp>
 
@@ -73,12 +73,12 @@ Fedora / Arch 请安装对应的 `-devel` / 开发包。
 
 ### 安装
 
-发布包不提交到仓库，从 GitHub Releases 下载对应文件。当前版本为 `0.1.0`。
+发布包不提交到仓库，从 GitHub Releases 下载对应文件。当前版本为 `0.2.0`。
 
 #### Debian / Ubuntu（.deb）
 
 ```bash
-sudo apt install ./translateapp_0.1.0_amd64.deb
+sudo apt install ./translateapp_0.2.0_amd64.deb
 ```
 
 安装内容：
@@ -91,7 +91,7 @@ sudo apt install ./translateapp_0.1.0_amd64.deb
 #### Fedora / RHEL（.rpm）
 
 ```bash
-sudo dnf install ./translateapp-0.1.0-1.x86_64.rpm
+sudo dnf install ./translateapp-0.2.0-1.x86_64.rpm
 ```
 
 rpm 在 Debian 上构建，未在 Fedora/RHEL 实机安装验证。如果依赖包名不一致，需要先按发行版仓库安装对应依赖。
@@ -99,19 +99,19 @@ rpm 在 Debian 上构建，未在 Fedora/RHEL 实机安装验证。如果依赖�
 #### AppImage
 
 ```bash
-chmod +x translateapp-0.1.0-x86_64.AppImage
-./translateapp-0.1.0-x86_64.AppImage
+chmod +x translateapp-0.2.0-x86_64.AppImage
+./translateapp-0.2.0-x86_64.AppImage
 ```
 
 AppImage 不安装文件，也不安装开机自启动。它仍需要系统提供 `curl`、`wl-clipboard`、`wtype`、`tesseract`、`spectacle` 等运行时依赖。系统没有 FUSE 时可以使用：
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.1.0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.2.0-x86_64.AppImage
 ```
 
 #### Arch Linux（PKGBUILD）
 
-把 `translateapp-0.1.0.tar.gz` 和 `PKGBUILD` 放在同一目录，把 `sha256sums` 中的 `SKIP` 换成 tarball 的真实 SHA256，然后：
+把 `translateapp-0.2.0.tar.gz` 和 `PKGBUILD` 放在同一目录，把 `sha256sums` 中的 `SKIP` 换成 tarball 的真实 SHA256，然后：
 
 ```bash
 makepkg -si
@@ -122,8 +122,8 @@ PKGBUILD 未在 Arch 环境中构建验证。
 #### 从源码 / 手动安装
 
 ```bash
-tar -xzf translateapp-0.1.0.tar.gz
-cd translateapp-0.1.0
+tar -xzf translateapp-0.2.0.tar.gz
+cd translateapp-0.2.0
 cargo build --release
 
 sudo install -m755 target/release/translateapp       /usr/local/bin/
@@ -461,7 +461,7 @@ TranslateApp consists of three executables:
 - `translateapp-tui` — terminal UI built with ratatui.
 - `translateapp-popup` — Slint selection popup, started on demand and kept alive for 45 seconds after closing.
 
-Version `0.1.0` has only been tested on **Debian 13 + KDE Plasma 6 Wayland**. **X11 is not supported.**
+Version `0.2.0` has only been tested on **Debian 13 + KDE Plasma 6 Wayland**. **X11 is not supported.**
 
 Project: <https://github.com/barberloiter/translateapp>
 
@@ -517,12 +517,12 @@ On Fedora and Arch, install the corresponding `-devel` packages.
 
 ### Installation
 
-Packages are not committed to the repository; download them from GitHub Releases. The current version is `0.1.0`.
+Packages are not committed to the repository; download them from GitHub Releases. The current version is `0.2.0`.
 
 #### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./translateapp_0.1.0_amd64.deb
+sudo apt install ./translateapp_0.2.0_amd64.deb
 ```
 
 The package installs:
@@ -535,7 +535,7 @@ The package installs:
 #### Fedora / RHEL (.rpm)
 
 ```bash
-sudo dnf install ./translateapp-0.1.0-1.x86_64.rpm
+sudo dnf install ./translateapp-0.2.0-1.x86_64.rpm
 ```
 
 The rpm was built on Debian and has not been installed on Fedora/RHEL. Install any missing dependencies from the distribution repositories first.
@@ -543,19 +543,19 @@ The rpm was built on Debian and has not been installed on Fedora/RHEL. Install a
 #### AppImage
 
 ```bash
-chmod +x translateapp-0.1.0-x86_64.AppImage
-./translateapp-0.1.0-x86_64.AppImage
+chmod +x translateapp-0.2.0-x86_64.AppImage
+./translateapp-0.2.0-x86_64.AppImage
 ```
 
 The AppImage does not install files or an autostart entry. It still needs system-provided `curl`, `wl-clipboard`, `wtype`, `tesseract`, `spectacle`, etc. Without FUSE:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.1.0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.2.0-x86_64.AppImage
 ```
 
 #### Arch Linux (PKGBUILD)
 
-Put `translateapp-0.1.0.tar.gz` and `PKGBUILD` in the same directory, replace `SKIP` in `sha256sums` with the real SHA256, then:
+Put `translateapp-0.2.0.tar.gz` and `PKGBUILD` in the same directory, replace `SKIP` in `sha256sums` with the real SHA256, then:
 
 ```bash
 makepkg -si
@@ -566,8 +566,8 @@ The PKGBUILD has not been built in an Arch environment.
 #### From source / manual installation
 
 ```bash
-tar -xzf translateapp-0.1.0.tar.gz
-cd translateapp-0.1.0
+tar -xzf translateapp-0.2.0.tar.gz
+cd translateapp-0.2.0
 cargo build --release
 
 sudo install -m755 target/release/translateapp       /usr/local/bin/

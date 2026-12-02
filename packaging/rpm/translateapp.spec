@@ -1,5 +1,5 @@
 Name:           translateapp
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Wayland translator with selection popup, terminal UI and screenshot OCR
 License:        MIT
@@ -64,5 +64,13 @@ install -Dm644 data/translateapp.svg            %{buildroot}%{_datadir}/icons/hi
 %doc README.md
 
 %changelog
+* Wed Dec 02 2026 translateapp contributors <barberloiter@users.noreply.github.com> - 0.2.0-1
+- Fix popup crash by running a Tokio runtime for the zbus backend
+- Pin KDE portal app_id through a systemd app unit
+- Make config and favorites writes atomic with 0600 permissions
+- Persist language changes and serialize config updates
+- Serialize favorite updates and add OCR timeout
+- Bump version to 0.2.0
+
 * Tue Dec 01 2026 translateapp contributors <barberloiter@users.noreply.github.com> - 0.1.0-1
 - Initial package

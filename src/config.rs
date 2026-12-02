@@ -140,14 +140,18 @@ pub fn config_path() -> PathBuf {
 
 pub fn ensure() -> Result<PathBuf> {
     let path = config_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("创建配置目录失败: {}", dir.display()))?;
+        set_mode(dir, 0o700)?;
+    }
     if !path.exists() {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .with_context(|| format!("创建配置目录失败: {}", dir.display()))?;
-        }
         let text = toml::to_string_pretty(&Config::default()).context("序列化默认配置失败")?;
-        std::fs::write(&path, text).with_context(|| format!("写入配置失败: {}", path.display()))?;
+        write_private(&path, &text)?;
         tracing::info!(path = %path.display(), "已生成默认配置");
+    } else {
+        // 兼容旧版本写出的 0644 配置，避免 API key 被其他用户读取。
+        set_mode(&path, 0o600)?;
     }
     Ok(path)
 }
@@ -170,8 +174,46 @@ pub fn load() -> Result<Config> {
 pub fn save(config: &Config) -> Result<()> {
     let path = ensure()?;
     let text = toml::to_string_pretty(config).context("序列化配置失败")?;
-    std::fs::write(&path, text).with_context(|| format!("写入配置失败: {}", path.display()))?;
-    Ok(())
+    write_private(&path, &text)
+}
+
+/// 配置可能包含 API key；写入临时文件后原子替换，并强制 0600。
+fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), stamp));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .with_context(|| format!("创建配置临时文件失败: {}", tmp.display()))?;
+    file.write_all(text.as_bytes())
+        .with_context(|| format!("写入配置临时文件失败: {}", tmp.display()))?;
+    file.sync_all()
+        .with_context(|| format!("同步配置临时文件失败: {}", tmp.display()))?;
+    drop(file);
+    let mut permissions = std::fs::metadata(&tmp)?.permissions();
+    permissions.set_mode(0o600);
+    std::fs::set_permissions(&tmp, permissions)?;
+    std::fs::rename(&tmp, path).with_context(|| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("替换配置失败: {}", path.display())
+    })
+}
+
+fn set_mode(path: &std::path::Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_mode(mode);
+    std::fs::set_permissions(path, permissions)
+        .with_context(|| format!("设置权限失败: {}", path.display()))
 }
 
 pub fn active_provider(config: &Config) -> Option<&ProviderConfig> {

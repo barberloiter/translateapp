@@ -16,6 +16,14 @@ fn main() -> anyhow::Result<()> {
         .with_max_level(log_level())
         .init();
 
+    // Slint 的 winit 后端会用 zbus 读取桌面配色；本项目同时启用了 zbus 的
+    // tokio executor，若进程里没有 Tokio runtime，弹窗显示时会直接 panic。
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let _guard = runtime.enter();
+
     popup::run()
 }
 

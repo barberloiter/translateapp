@@ -242,13 +242,31 @@ async fn handle_query(query: ipc::Query, popup: &Arc<Host>, shared: &Arc<Shared>
             if text.trim().is_empty() {
                 return Err(t!("status.input_empty").to_string());
             }
-            let mut config = config::load().map_err(|err| format!("{err:#}"))?;
-            if let Some(value) = source_lang {
-                config.source_lang = value;
-            }
-            if let Some(value) = target_lang {
-                config.target_lang = value;
-            }
+            let config = {
+                let _guard = CONFIG_WRITE_LOCK
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut config = config::load().map_err(|err| format!("{err:#}"))?;
+                let mut changed = false;
+                if let Some(value) = source_lang {
+                    if config.source_lang != value {
+                        config.source_lang = value;
+                        changed = true;
+                    }
+                }
+                if let Some(value) = target_lang {
+                    if config.target_lang != value {
+                        config.target_lang = value;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    if let Err(err) = config::save(&config) {
+                        tracing::warn!(error = %err, "保存翻译语言失败");
+                    }
+                }
+                config
+            };
             let output = translate::translate(&config, &text)
                 .await
                 .map_err(|err| format!("{err:#}"))?;
@@ -473,6 +491,9 @@ fn launch_tui(shared: &Arc<Shared>, settings: bool, with_selection: bool) -> Res
 }
 
 fn swap_languages(sample: &str) -> Result<(String, String), String> {
+    let _guard = CONFIG_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut config = config::load().map_err(|err| format!("{err:#}"))?;
     if config.target_lang == lang::AUTO {
         return Err(t!("error.target_auto").to_string());

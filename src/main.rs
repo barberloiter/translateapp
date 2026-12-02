@@ -85,6 +85,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    // KDE 的 GlobalShortcuts portal 用进程所在的 systemd app scope 识别应用。
+    // 从终端/IDE 直接启动时 app_id 会变成终端或 IDE，导致 KDE 中改过的快捷键失效。
+    // 这里用 app-translateapp@... 的 transient unit 重新启动自己，显式固定 app_id。
+    ensure_kde_app_id()?;
+
     tracing::info!(path = %config::config_path().display(), "配置文件");
 
     // 常驻进程只做后端：不初始化 Slint，划词弹窗按需由子进程渲染。
@@ -117,6 +122,74 @@ fn log_level() -> tracing::Level {
         "error" => tracing::Level::ERROR,
         _ => tracing::Level::INFO,
     }
+}
+
+fn ensure_kde_app_id() -> Result<()> {
+    if std::env::var_os("TRANSLATEAPP_APPID_REEXEC").is_some() {
+        return Ok(());
+    }
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .or_else(|_| std::env::var("XDG_SESSION_DESKTOP"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // 某些 IDE/终端不会设置 XDG_CURRENT_DESKTOP，但会保留 KDE 会话变量。
+    let kde_session = std::env::var("KDE_FULL_SESSION").is_ok()
+        || std::env::var_os("KDE_SESSION_VERSION").is_some();
+    if !desktop.contains("kde") && !kde_session {
+        return Ok(());
+    }
+
+    // KDE 的 portal 按进程所在的 systemd app scope 识别应用。
+    // 已经在 app-translateapp@... 下时不要重复启动。
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    if cgroup.contains("app-translateapp@") {
+        return Ok(());
+    }
+
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(err) => {
+            tracing::warn!(%err, "无法获取当前可执行文件，跳过 app_id 固定");
+            return Ok(());
+        }
+    };
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    // 实例名只能是字母数字；带连字符会让 KDE 把 app_id 解析成 translateapp@xxx。
+    let unit = format!("app-translateapp@{:x}{:x}.service", std::process::id(), nonce);
+
+    let mut command = std::process::Command::new("systemd-run");
+    command
+        .args([
+            "--user",
+            "--quiet",
+            "--collect",
+            "--unit",
+            unit.as_str(),
+            "--description",
+            "TranslateApp",
+            "--setenv",
+            "TRANSLATEAPP_APPID_REEXEC=1",
+            "--",
+        ])
+        .arg(&exe)
+        .args(std::env::args().skip(1));
+
+    match command.status() {
+        Ok(status) if status.success() => {
+            tracing::info!(unit = unit.as_str(), "已通过 systemd 固定 portal app_id=translateapp");
+            std::process::exit(0);
+        }
+        Ok(status) => {
+            tracing::warn!(%status, "systemd-run 启动失败，继续使用当前 app_id");
+        }
+        Err(err) => {
+            tracing::warn!(%err, "systemd-run 不可用，继续使用当前 app_id");
+        }
+    }
+    Ok(())
 }
 
 fn print_help() {    let path = config::config_path().display().to_string();

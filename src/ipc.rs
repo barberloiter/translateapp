@@ -35,6 +35,19 @@ pub enum Query {
     SetBehavior {
         auto_speak: Option<bool>,
         auto_selection: Option<bool>,
+        auto_input_selection: Option<bool>,
+    },
+    SetProviderVision {
+        enabled: bool,
+    },
+    /// 切换当前使用的翻译服务；`name` 为空时清除选择，
+    /// 回退到配置里第一个 `enabled = true` 的服务。
+    SetProvider {
+        name: Option<String>,
+    },
+    SetTheme {
+        accent: Option<String>,
+        background: Option<String>,
     },
     SetLaunchMode {
         mode: String,
@@ -94,6 +107,22 @@ impl Query {
             "set_behavior" => Query::SetBehavior {
                 auto_speak: payload.get("auto_speak").and_then(Value::as_bool),
                 auto_selection: payload.get("auto_selection").and_then(Value::as_bool),
+                auto_input_selection: payload
+                    .get("auto_input_selection")
+                    .and_then(Value::as_bool),
+            },
+            "set_provider_vision" => Query::SetProviderVision {
+                enabled: payload
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| "缺少字段 enabled".to_string())?,
+            },
+            "set_provider" => Query::SetProvider {
+                name: string("name"),
+            },
+            "set_theme" => Query::SetTheme {
+                accent: string("accent"),
+                background: string("background"),
             },
             "set_launch_mode" => Query::SetLaunchMode {
                 mode: required("mode")?,

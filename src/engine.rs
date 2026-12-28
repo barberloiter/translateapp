@@ -173,7 +173,10 @@ pub async fn run(
 async fn handle_action(action: Action, popup: &Arc<Host>, shared: &Arc<Shared>) {
     match action {
         Action::Input => {
-            if let Err(err) = launch_tui(shared, false, true) {
+            let with_selection = config::load()
+                .map(|config| config.behavior.auto_input_selection)
+                .unwrap_or(false);
+            if let Err(err) = launch_tui(shared, false, with_selection) {
                 let error = format!("{err:#}");
                 let message = t!("status.launch_failed", error = error.as_str()).to_string();
                 popup_notice(shared, popup, &message);
@@ -219,12 +222,29 @@ async fn handle_query(query: ipc::Query, popup: &Arc<Host>, shared: &Arc<Shared>
 
         Query::State => {
             let config = config::load().map_err(|err| format!("{err:#}"))?;
+            let providers = config
+                .providers
+                .iter()
+                .map(|provider| {
+                    json!({
+                        "name": provider.name,
+                        "enabled": provider.enabled,
+                        "model": provider.model,
+                    })
+                })
+                .collect::<Vec<_>>();
             Ok(json!({
                 "provider_summary": config::provider_summary(&config),
+                "active_provider": config::active_provider_name(&config),
+                "providers": providers,
                 "source_lang": config.source_lang,
                 "target_lang": config.target_lang,
                 "auto_speak": shared.auto_speak.load(Ordering::Relaxed),
                 "auto_selection": shared.auto_selection.load(Ordering::Relaxed),
+                "auto_input_selection": config.behavior.auto_input_selection,
+                "provider_vision": config::active_provider(&config).map(|p| p.vision).unwrap_or(false),
+                "theme_accent": config.theme.accent,
+                "theme_background": config.theme.background,
                 "launch_mode": config.tui.launch_mode,
                 "hotkey_summary": hotkey_summary(shared),
                 "status": get(&shared.status),
@@ -342,6 +362,7 @@ async fn handle_query(query: ipc::Query, popup: &Arc<Host>, shared: &Arc<Shared>
         Query::SetBehavior {
             auto_speak,
             auto_selection,
+            auto_input_selection,
         } => {
             if let Some(value) = auto_speak {
                 shared.auto_speak.store(value, Ordering::Relaxed);
@@ -356,10 +377,73 @@ async fn handle_query(query: ipc::Query, popup: &Arc<Host>, shared: &Arc<Shared>
                 if let Some(value) = auto_selection {
                     config.behavior.auto_selection = value;
                 }
+                if let Some(value) = auto_input_selection {
+                    config.behavior.auto_input_selection = value;
+                }
             });
             Ok(json!({
                 "auto_speak": shared.auto_speak.load(Ordering::Relaxed),
                 "auto_selection": shared.auto_selection.load(Ordering::Relaxed),
+                "auto_input_selection": auto_input_selection,
+            }))
+        }
+
+        Query::SetProviderVision { enabled } => {
+            update_config(move |config| {
+                if let Some(provider) = config::active_provider_mut(config) {
+                    provider.vision = enabled;
+                }
+            });
+            Ok(json!({ "provider_vision": enabled }))
+        }
+
+        Query::SetProvider { name } => {
+            let name = name.filter(|value| !value.trim().is_empty());
+            if let Some(name) = &name {
+                let exists = config::load()
+                    .map(|config| config.providers.iter().any(|p| &p.name == name))
+                    .unwrap_or(false);
+                if !exists {
+                    return Err(format!("翻译服务不存在: {name}"));
+                }
+            }
+            update_config(move |config| config.active_provider = name);
+            let config = config::load().map_err(|err| format!("{err:#}"))?;
+            let summary = config::provider_summary(&config);
+            set(&shared.last_provider, summary.clone());
+            Ok(json!({
+                "provider_summary": summary,
+                "active_provider": config::active_provider_name(&config),
+            }))
+        }
+
+        Query::SetTheme { accent, background } => {
+            let accent = match accent {
+                Some(value) => Some(
+                    config::normalize_hex_color(&value)
+                        .ok_or_else(|| t!("status.theme_invalid").to_string())?,
+                ),
+                None => None,
+            };
+            let background = match background {
+                Some(value) => Some(
+                    config::normalize_hex_color(&value)
+                        .ok_or_else(|| t!("status.theme_invalid").to_string())?,
+                ),
+                None => None,
+            };
+            update_config(move |config| {
+                if let Some(value) = accent {
+                    config.theme.accent = value;
+                }
+                if let Some(value) = background {
+                    config.theme.background = value;
+                }
+            });
+            let config = config::load().map_err(|err| format!("{err:#}"))?;
+            Ok(json!({
+                "theme_accent": config.theme.accent,
+                "theme_background": config.theme.background,
             }))
         }
 
@@ -540,6 +624,58 @@ async fn ocr_flow(popup: &Arc<Host>, shared: &Arc<Shared>) {
     };
 
     let config = config::load().unwrap_or_default();
+
+    // 模型支持图片输入时优先让模型直接识别并翻译，失败再回退系统 OCR。
+    let vision = config
+        .providers
+        .iter()
+        .find(|provider| provider.enabled)
+        .map(|provider| provider.vision && provider.kind == "openai")
+        .unwrap_or(false);
+
+    if vision {
+        tracing::info!("使用模型图片翻译");
+        let source = t!("status.image_source").to_string();
+        set(&shared.last_source, source.clone());
+        set(&shared.last_result, String::new());
+        set(&shared.last_source_lang, config.source_lang.clone());
+        set(&shared.last_target_lang, config.target_lang.clone());
+        set(&shared.last_provider, config::provider_summary(&config));
+        shared.last_error.store(false, Ordering::Relaxed);
+        shared.favorited.store(false, Ordering::Relaxed);
+        popup_refresh(shared, popup, true, &t!("status.vision_running"));
+
+        match translate::translate_image(&config, &path).await {
+            Ok(output) => {
+                let _ = std::fs::remove_file(&path);
+                tracing::info!(chars = output.text.chars().count(), "模型图片翻译完成");
+                set(&shared.last_result, output.text.clone());
+                set(&shared.last_provider, output.provider.clone());
+                shared.favorited.store(
+                    favorites::is_favorited(&source, &output.text),
+                    Ordering::Relaxed,
+                );
+                popup_refresh(
+                    shared,
+                    popup,
+                    false,
+                    &t!("status.done_with", provider = output.provider.as_str()),
+                );
+                if shared.auto_speak.load(Ordering::Relaxed) {
+                    let text = output.text;
+                    let lang = config.target_lang;
+                    tokio::spawn(async move {
+                        let _ = tts::speak(&text, &lang).await;
+                    });
+                }
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "模型图片翻译失败，回退系统 OCR");
+            }
+        }
+    }
+
     set(&shared.last_source, String::new());
     set(&shared.last_result, String::new());
     set(&shared.last_source_lang, config.source_lang.clone());
@@ -772,6 +908,9 @@ fn popup_refresh(shared: &Shared, popup: &Arc<Host>, busy: bool, status: &str) {
     }
     .to_string();
     let height = popup_height(&source, &result);
+    let palette = config::load()
+        .map(|config| config::Palette::from_theme(&config.theme))
+        .unwrap_or_default();
 
     popup.show(json!({
         "source_lang_name": lang::display_name(&source_lang, &source),
@@ -788,6 +927,11 @@ fn popup_refresh(shared: &Shared, popup: &Arc<Host>, busy: bool, status: &str) {
         "replace_label": t!("popup.replace").to_string(),
         "speak_label": t!("popup.speak").to_string(),
         "favorite_label": favorite_label,
+        "theme_accent": palette.accent_hex(),
+        "theme_background": palette.background_hex(),
+        "theme_foreground": palette.foreground_hex(),
+        "theme_muted": palette.muted_hex(),
+        "theme_border": palette.border_hex(),
         "popup_height": height,
     }));
     kwin::raise_soon();

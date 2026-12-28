@@ -202,6 +202,34 @@ fn apply_fields(window: &TranslatePopup, fields: &Value) {
     if let Some(value) = fields.get("popup_height").and_then(Value::as_f64) {
         window.set_popup_height(value as f32);
     }
+    if let Some(color) = text("theme_accent").and_then(parse_color) {
+        window.set_theme_accent(color);
+    }
+    if let Some(color) = text("theme_background").and_then(parse_color) {
+        window.set_theme_background(color);
+    }
+    if let Some(color) = text("theme_foreground").and_then(parse_color) {
+        window.set_theme_foreground(color);
+    }
+    if let Some(color) = text("theme_muted").and_then(parse_color) {
+        window.set_theme_muted(color);
+    }
+    if let Some(color) = text("theme_border").and_then(parse_color) {
+        window.set_theme_border(color);
+    }
+}
+
+/// 解析 `#rrggbb` / `rrggbb` 形式的主题色。
+fn parse_color(value: &str) -> Option<slint::Color> {
+    let value = value.trim();
+    let value = value.strip_prefix('#').unwrap_or(value);
+    if value.len() != 6 || !value.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let red = u8::from_str_radix(&value[0..2], 16).ok()?;
+    let green = u8::from_str_radix(&value[2..4], 16).ok()?;
+    let blue = u8::from_str_radix(&value[4..6], 16).ok()?;
+    Some(slint::Color::from_rgb_u8(red, green, blue))
 }
 
 fn deactivate(weak: &slint::Weak<TranslatePopup>, state: &Arc<State>) {

@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use serde_json::json;
+use std::path::Path;
 use std::process::Stdio;
 
 use crate::config::{active_provider, config_path, Config, ProviderConfig};
@@ -26,6 +27,140 @@ pub async fn translate(config: &Config, text: &str) -> Result<Output> {
         text: translated,
         provider: provider.name.clone(),
     })
+}
+
+/// 把截图直接交给支持图片输入的模型，由模型识别并翻译。
+/// 仅 OpenAI 兼容服务可用；调用方在失败时应回退到系统 OCR。
+pub async fn translate_image(config: &Config, image: &Path) -> Result<Output> {
+    let provider = active_provider(config).context(format!(
+        "未配置可用的翻译服务，请编辑 {}",
+        config_path().display()
+    ))?;
+
+    if !provider.vision {
+        bail!("{} 未开启模型图片翻译", provider.name);
+    }
+    if provider.kind != "openai" {
+        bail!("只有 OpenAI 兼容服务支持模型图片翻译");
+    }
+
+    let key = openai_auth(provider)?;
+    let endpoint = provider
+        .endpoint
+        .clone()
+        .unwrap_or_else(|| "https://api.openai.com/v1".into());
+    let url = chat_completions_url(&endpoint);
+    let model = if model_is_unset(provider) {
+        detect_model(&endpoint)
+            .await
+            .unwrap_or_else(|_| "gpt-4o-mini".into())
+    } else {
+        provider.model.clone().unwrap_or_default()
+    };
+
+    let bytes = std::fs::read(image)
+        .with_context(|| format!("读取截图失败: {}", image.display()))?;
+    let data_url = format!(
+        "data:{};base64,{}",
+        image_mime(image),
+        base64_encode(&bytes)
+    );
+
+    let mut body = json!({
+        "model": model,
+        "temperature": 0.0,
+        "messages": [
+            {
+                "role": "system",
+                "content": format!(
+                    "You are a translation engine. Read all the text in the image and translate it into {}. Output only the translation, without quotes or explanations.",
+                    config.target_lang
+                )
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Translate the text in this image."
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": { "url": data_url }
+                    }
+                ]
+            }
+        ]
+    });
+
+    let send_fields = provider
+        .send_lang_fields
+        .unwrap_or_else(|| is_local_endpoint(&endpoint));
+    if send_fields {
+        body["target_lang"] = json!(config.target_lang);
+        if config.source_lang != "auto" {
+            body["source_lang"] = json!(config.source_lang);
+        }
+    }
+
+    let response = post_json(&url, key, "Bearer", &body)
+        .await
+        .context("请求模型图片翻译失败")?;
+    let value: serde_json::Value =
+        serde_json::from_str(&response.body).context("解析模型图片翻译响应失败")?;
+    if !(200..300).contains(&response.status) {
+        bail!("HTTP {}: {value}", response.status);
+    }
+
+    let text = value["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .context("模型响应中没有译文")?;
+
+    Ok(Output {
+        text,
+        provider: provider.name.clone(),
+    })
+}
+
+fn image_mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        _ => "image/png",
+    }
+}
+
+/// 自带 base64 编码，避免为一次截图请求引入额外依赖。
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        output.push(TABLE[(b0 >> 2) as usize] as char);
+        output.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        output.push(if chunk.len() > 1 {
+            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        output.push(if chunk.len() > 2 {
+            TABLE[(b2 & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    output
 }
 
 struct Response {
@@ -99,16 +234,108 @@ fn require_key(provider: &ProviderConfig) -> Result<&str> {
     Ok(key)
 }
 
+/// OpenAI 兼容服务的鉴权头。
+/// 本地推理服务（llama.cpp、vLLM、LM Studio 等）通常不校验 API key，
+/// 因此本地 endpoint 允许留空；远程服务仍然要求填写。
+fn openai_auth(provider: &ProviderConfig) -> Result<Option<&str>> {
+    let key = provider.api_key.trim();
+    if key.is_empty() {
+        let endpoint = provider.endpoint.as_deref().unwrap_or("");
+        if is_local_endpoint(endpoint) {
+            return Ok(None);
+        }
+        bail!(
+            "{} 未填写 api_key（配置文件: {}）",
+            provider.name,
+            config_path().display()
+        );
+    }
+    Ok(Some(key))
+}
+
+/// 把用户填写的 endpoint 补全成 OpenAI 兼容服务的 API 根路径：
+/// 只写了 host:port 时补上常见的 `/v1` 前缀；已带路径时原样保留。
+fn openai_base(endpoint: &str) -> String {
+    let endpoint = endpoint.trim().trim_end_matches('/');
+    let path_start = match endpoint.find("://") {
+        Some(scheme_end) => {
+            let rest = &endpoint[scheme_end + 3..];
+            match rest.find('/') {
+                Some(slash) => scheme_end + 3 + slash,
+                None => endpoint.len(),
+            }
+        }
+        None => match endpoint.find('/') {
+            Some(slash) => slash,
+            None => endpoint.len(),
+        },
+    };
+    let (base, path) = endpoint.split_at(path_start);
+    if path.is_empty() {
+        return format!("{base}/v1");
+    }
+    // 用户直接粘贴了完整接口地址时去掉尾部，避免重复拼接。
+    const SUFFIX: &str = "/chat/completions";
+    if path == SUFFIX || path.ends_with(SUFFIX) {
+        return format!("{}{}", base, &path[..path.len() - SUFFIX.len()]);
+    }
+    format!("{base}{path}")
+}
+
+fn chat_completions_url(endpoint: &str) -> String {
+    format!("{}/chat/completions", openai_base(endpoint))
+}
+
+fn model_is_unset(provider: &ProviderConfig) -> bool {
+    provider
+        .model
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+}
+
+/// 未填写 model 时，尝试从服务的 `/models` 接口取第一个模型 id。
+/// 本地推理服务大多暴露该接口，这样配置里只写 endpoint 也能用。
+async fn detect_model(endpoint: &str) -> Result<String> {
+    let url = format!("{}/models", openai_base(endpoint));
+    let output = tokio::process::Command::new("curl")
+        .args(["-sS", "--max-time", "10"])
+        .arg(&url)
+        .output()
+        .await
+        .context("启动 curl 失败（请安装 curl）")?;
+    if !output.status.success() {
+        bail!(
+            "curl 请求失败: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&output.stdout).context("解析 /models 响应失败")?;
+    value["data"][0]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .context("/models 响应中没有可用模型")
+}
+
 async fn openai(provider: &ProviderConfig, config: &Config, text: &str) -> Result<String> {
-    let key = require_key(provider)?;
+    let key = openai_auth(provider)?;
     let endpoint = provider
         .endpoint
         .clone()
         .unwrap_or_else(|| "https://api.openai.com/v1".into());
-    let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
-    let body = openai_body(provider, config, text);
+    let url = chat_completions_url(&endpoint);
+    let mut body = openai_body(provider, config, text);
 
-    let response = post_json(&url, Some(key), "Bearer", &body)
+    if model_is_unset(provider) {
+        if let Ok(model) = detect_model(&endpoint).await {
+            body["model"] = json!(model);
+        }
+    }
+
+    let response = post_json(&url, key, "Bearer", &body)
         .await
         .context("请求 OpenAI 兼容接口失败")?;
     let value: serde_json::Value =
@@ -132,8 +359,11 @@ fn openai_body(provider: &ProviderConfig, config: &Config, text: &str) -> serde_
         .unwrap_or_else(|| "https://api.openai.com/v1".into());
     let model = provider
         .model
-        .clone()
-        .unwrap_or_else(|| "gpt-4o-mini".into());
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or("gpt-4o-mini")
+        .to_string();
     let mut body = json!({
         "model": model,
         "temperature": 0.0,
@@ -281,6 +511,7 @@ mod tests {
             api_key: "test".into(),
             model: Some("test-model".into()),
             enabled: true,
+            vision: false,
             send_lang_fields,
         }
     }
@@ -355,6 +586,56 @@ mod tests {
         }
         assert!(!is_local_endpoint("https://api.openai.com/v1"));
         assert!(!is_local_endpoint("https://translate.example.com/v1"));
+    }
+
+    #[test]
+    fn normalizes_openai_endpoints() {
+        // 只写 host:port 时自动补 /v1。
+        assert_eq!(openai_base("http://localhost:8080"), "http://localhost:8080/v1");
+        assert_eq!(openai_base("http://localhost:8080/"), "http://localhost:8080/v1");
+        assert_eq!(
+            chat_completions_url("http://localhost:8080"),
+            "http://localhost:8080/v1/chat/completions"
+        );
+        // 已带 /v1 时原样保留。
+        assert_eq!(openai_base("http://127.0.0.1:8085/v1"), "http://127.0.0.1:8085/v1");
+        // 用户粘贴完整接口地址时去掉尾部，避免重复拼接。
+        assert_eq!(
+            openai_base("http://localhost:8080/v1/chat/completions"),
+            "http://localhost:8080/v1"
+        );
+        // 其他路径前缀保留。
+        assert_eq!(
+            openai_base("https://example.com/api/openai"),
+            "https://example.com/api/openai"
+        );
+    }
+
+    #[test]
+    fn local_endpoints_allow_empty_api_key() {
+        let mut local = provider("http://localhost:8080", None);
+        local.api_key = String::new();
+        assert_eq!(openai_auth(&local).unwrap(), None);
+
+        let mut remote = provider("https://api.openai.com/v1", None);
+        remote.api_key = String::new();
+        assert!(openai_auth(&remote).is_err());
+    }
+
+    #[test]
+    fn encodes_base64_for_vision_payloads() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+    }
+
+    #[test]
+    fn detects_image_mime_type() {
+        assert_eq!(image_mime(Path::new("a.png")), "image/png");
+        assert_eq!(image_mime(Path::new("a.JPG")), "image/jpeg");
+        assert_eq!(image_mime(Path::new("a.webp")), "image/webp");
     }
 
     #[tokio::test]

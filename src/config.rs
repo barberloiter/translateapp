@@ -28,6 +28,14 @@ fn default_ui_language() -> String {
     crate::i18n::AUTO.into()
 }
 
+fn default_theme_accent() -> String {
+    "#5b6cff".into()
+}
+
+fn default_theme_background() -> String {
+    "#1d2025".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
     pub name: String,
@@ -41,6 +49,10 @@ pub struct ProviderConfig {
     pub model: Option<String>,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// 该模型是否支持图片输入：开启后截图翻译会优先把图片交给模型，
+    /// 而不是始终使用系统 OCR。仅 OpenAI 兼容服务支持。
+    #[serde(default)]
+    pub vision: bool,
     /// OpenAI 兼容请求体是否附带顶层的 source_lang / target_lang。
     /// 留空时自动判断：本地 endpoint 默认开启，官方/远程服务默认关闭。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,6 +65,110 @@ pub struct Behavior {
     pub auto_speak: bool,
     #[serde(default)]
     pub auto_selection: bool,
+    /// 用“输入翻译”拉起界面时，是否自动填入最近一次选区。
+    #[serde(default)]
+    pub auto_input_selection: bool,
+}
+
+/// 主题配色，保存用户输入的 6 位十六进制颜色（可带 #）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Theme {
+    #[serde(default = "default_theme_accent")]
+    pub accent: String,
+    #[serde(default = "default_theme_background")]
+    pub background: String,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            accent: default_theme_accent(),
+            background: default_theme_background(),
+        }
+    }
+}
+
+pub type Rgb = (u8, u8, u8);
+
+/// 解析 `1f1f1f` / `#1f1f1f` 形式的颜色。
+pub fn parse_hex_color(value: &str) -> Option<Rgb> {
+    let value = value.trim();
+    let value = value.strip_prefix('#').unwrap_or(value);
+    if value.len() != 6 || !value.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let red = u8::from_str_radix(&value[0..2], 16).ok()?;
+    let green = u8::from_str_radix(&value[2..4], 16).ok()?;
+    let blue = u8::from_str_radix(&value[4..6], 16).ok()?;
+    Some((red, green, blue))
+}
+
+/// 统一保存为 `#rrggbb`，便于配置文件阅读。
+pub fn normalize_hex_color(value: &str) -> Option<String> {
+    parse_hex_color(value).map(hex_color)
+}
+
+pub fn hex_color(rgb: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
+}
+
+/// 由主题色和背景色推导出界面实际使用的颜色。
+/// 背景偏亮时自动使用深色文字，避免浅色主题下看不清。
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    pub accent: Rgb,
+    pub background: Rgb,
+    pub foreground: Rgb,
+    pub muted: Rgb,
+    pub border: Rgb,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self::from_theme(&Theme::default())
+    }
+}
+
+impl Palette {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let background =
+            parse_hex_color(&theme.background).unwrap_or((0x1d, 0x20, 0x25));
+        let accent = parse_hex_color(&theme.accent).unwrap_or((0x5b, 0x6c, 0xff));
+        let luminance =
+            0.299 * background.0 as f32 + 0.587 * background.1 as f32 + 0.114 * background.2 as f32;
+        let (foreground, muted, border) = if luminance > 150.0 {
+            ((0x1b, 0x1d, 0x22), (0x5a, 0x61, 0x70), (0xc4, 0xc9, 0xd2))
+        } else {
+            ((0xf2, 0xf4, 0xf8), (0x8b, 0x92, 0x9e), (0x3a, 0x3f, 0x47))
+        };
+        Self {
+            accent,
+            background,
+            foreground,
+            muted,
+            border,
+        }
+    }
+
+    pub fn accent_hex(&self) -> String {
+        hex_color(self.accent)
+    }
+
+    pub fn background_hex(&self) -> String {
+        hex_color(self.background)
+    }
+
+    pub fn foreground_hex(&self) -> String {
+        hex_color(self.foreground)
+    }
+
+    pub fn muted_hex(&self) -> String {
+        hex_color(self.muted)
+    }
+
+    pub fn border_hex(&self) -> String {
+        hex_color(self.border)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,10 +217,16 @@ pub struct Config {
     pub ocr_langs: String,
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
+    /// 当前选用的翻译服务名称（在设置界面里切换）。
+    /// 留空时回退到第一个 `enabled = true` 的服务，兼容旧配置。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_provider: Option<String>,
     #[serde(default)]
     pub behavior: Behavior,
     #[serde(default)]
     pub ui: Ui,
+    #[serde(default)]
+    pub theme: Theme,
     #[serde(default)]
     pub tui: Tui,
 }
@@ -122,10 +244,13 @@ impl Default for Config {
                 api_key: String::new(),
                 model: Some("gpt-4o-mini".into()),
                 enabled: true,
+                vision: false,
                 send_lang_fields: None,
             }],
+            active_provider: None,
             behavior: Behavior::default(),
             ui: Ui::default(),
+            theme: Theme::default(),
             tui: Tui::default(),
         }
     }
@@ -216,8 +341,30 @@ fn set_mode(path: &std::path::Path, mode: u32) -> Result<()> {
         .with_context(|| format!("设置权限失败: {}", path.display()))
 }
 
+/// 当前实际生效的翻译服务：优先使用 `active_provider` 指定的名称，
+/// 没有指定（或名称不存在）时回退到第一个 `enabled = true` 的服务。
 pub fn active_provider(config: &Config) -> Option<&ProviderConfig> {
+    if let Some(name) = config.active_provider.as_deref() {
+        if let Some(provider) = config.providers.iter().find(|p| p.name == name) {
+            return Some(provider);
+        }
+    }
     config.providers.iter().find(|p| p.enabled)
+}
+
+pub fn active_provider_mut(config: &mut Config) -> Option<&mut ProviderConfig> {
+    let name = config.active_provider.clone();
+    if let Some(name) = name {
+        if let Some(index) = config.providers.iter().position(|p| p.name == name) {
+            return Some(&mut config.providers[index]);
+        }
+    }
+    config.providers.iter_mut().find(|p| p.enabled)
+}
+
+/// 当前生效服务的名称；没有可用服务时返回 None。
+pub fn active_provider_name(config: &Config) -> Option<String> {
+    active_provider(config).map(|provider| provider.name.clone())
 }
 
 pub fn provider_summary(config: &Config) -> String {
@@ -231,5 +378,65 @@ pub fn provider_summary(config: &Config) -> String {
                 .unwrap_or_else(|| provider.kind.clone())
         ),
         None => t!("config.no_provider").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provider(name: &str, enabled: bool) -> ProviderConfig {
+        ProviderConfig {
+            name: name.into(),
+            kind: "openai".into(),
+            endpoint: None,
+            api_key: String::new(),
+            model: Some(format!("{name}-model")),
+            enabled,
+            vision: false,
+            send_lang_fields: None,
+        }
+    }
+
+    #[test]
+    fn falls_back_to_first_enabled_provider() {
+        let mut config = Config::default();
+        config.providers = vec![
+            provider("a", false),
+            provider("b", true),
+            provider("c", true),
+        ];
+        config.active_provider = None;
+        assert_eq!(active_provider_name(&config).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn active_provider_name_selects_by_name() {
+        let mut config = Config::default();
+        config.providers = vec![provider("a", true), provider("b", true)];
+        config.active_provider = Some("b".into());
+        assert_eq!(active_provider_name(&config).as_deref(), Some("b"));
+
+        // 选中的服务即使 enabled = false 也生效（用户显式选择优先）。
+        config.providers[1].enabled = false;
+        assert_eq!(active_provider_name(&config).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn unknown_active_name_falls_back() {
+        let mut config = Config::default();
+        config.providers = vec![provider("a", true)];
+        config.active_provider = Some("missing".into());
+        assert_eq!(active_provider_name(&config).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn active_provider_mut_matches_active_provider() {
+        let mut config = Config::default();
+        config.providers = vec![provider("a", true), provider("b", true)];
+        config.active_provider = Some("b".into());
+        active_provider_mut(&mut config).unwrap().vision = true;
+        assert!(config.providers[1].vision);
+        assert!(!config.providers[0].vision);
     }
 }

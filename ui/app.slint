@@ -53,6 +53,7 @@ component ActionButton inherits Rectangle {
 component IconButton inherits Rectangle {
     in property <string> glyph;
     in property <length> glyph-size: 16px;
+    in property <color> tint: #8f97a5;
     callback clicked();
 
     width: 26px;
@@ -66,7 +67,7 @@ component IconButton inherits Rectangle {
         width: 100%;
         height: 100%;
         text: root.glyph;
-        color: #8f97a5;
+        color: root.tint;
         font-size: root.glyph-size;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -92,6 +93,13 @@ export component TranslatePopup inherits Window {
     // 由 Rust 按内容高度设置；直接 set_size 在 Wayland 下不会更新根元素高度，
     // 会把底栏算到窗口外。
     in property <length> popup-height: 420px;
+
+    // 主题配色由 Rust 按配置下发；未设置时使用默认深色主题。
+    in property <color> theme-accent: #5b6cff;
+    in property <color> theme-background: #1d2025;
+    in property <color> theme-foreground: #f2f4f8;
+    in property <color> theme-muted: #8b929e;
+    in property <color> theme-border: #3a3f47;
 
     in property <string> source-lang-name: "";
     in property <string> target-lang-name: "";
@@ -141,9 +149,9 @@ export component TranslatePopup inherits Window {
             width: parent.width - 8px;
             height: parent.height - 8px;
             border-radius: 16px;
-            background: #1d2025;
+            background: root.theme-background;
             border-width: 1px;
-            border-color: #3a3f47;
+            border-color: root.theme-border;
             clip: true;
 
         // 顶部：语言对 + 互换 + 关闭
@@ -159,7 +167,7 @@ export component TranslatePopup inherits Window {
 
             Text {
                 text: root.source-lang-name;
-                color: #c9ced8;
+                color: root.theme-foreground;
                 font-size: 15px;
                 vertical-alignment: center;
             }
@@ -167,6 +175,7 @@ export component TranslatePopup inherits Window {
             IconButton {
                 glyph: "⇄";
                 glyph-size: 17px;
+                tint: root.theme-muted;
                 clicked => {
                     root.swap-requested();
                 }
@@ -174,7 +183,7 @@ export component TranslatePopup inherits Window {
 
             Text {
                 text: root.target-lang-name;
-                color: #c9ced8;
+                color: root.theme-foreground;
                 font-size: 15px;
                 vertical-alignment: center;
             }
@@ -186,7 +195,7 @@ export component TranslatePopup inherits Window {
 
             Text {
                 text: root.provider-text;
-                color: #5f6775;
+                color: root.theme-muted;
                 font-size: 10px;
                 vertical-alignment: center;
                 overflow: elide;
@@ -195,6 +204,7 @@ export component TranslatePopup inherits Window {
             IconButton {
                 glyph: "×";
                 glyph-size: 18px;
+                tint: root.theme-muted;
                 clicked => {
                     root.close-requested();
                 }
@@ -206,7 +216,7 @@ export component TranslatePopup inherits Window {
             y: 52px;
             width: 100%;
             height: 1px;
-            background: #2b2f36;
+            background: root.theme-border;
         }
 
         // 正文：原文（左侧竖线）+ 大字译文
@@ -232,12 +242,12 @@ export component TranslatePopup inherits Window {
                         width: 3px;
                         min-height: 18px;
                         border-radius: 2px;
-                        background: #5b6cff;
+                        background: root.theme-accent;
                     }
 
                     Text {
                         text: root.source-text == "" ? " " : root.source-text;
-                        color: #8b929e;
+                        color: root.theme-muted;
                         font-size: 15px;
                         wrap: char-wrap;
                         horizontal-stretch: 1;
@@ -247,7 +257,7 @@ export component TranslatePopup inherits Window {
 
                 Text {
                     text: root.busy ? root.busy-text : (root.result-text == "" ? " " : root.result-text);
-                    color: root.busy ? #6f7787 : (root.error ? #ff9a9a : #f2f4f8);
+                    color: root.busy ? root.theme-muted : (root.error ? #ff9a9a : root.theme-foreground);
                     font-size: 24px;
                     font-weight: 500;
                     wrap: char-wrap;
@@ -261,7 +271,7 @@ export component TranslatePopup inherits Window {
             y: card.height - 59px;
             width: 100%;
             height: 1px;
-            background: #2b2f36;
+            background: root.theme-border;
         }
 
         // 底栏：复制 / 替换 / 朗读 / 收藏
@@ -278,6 +288,7 @@ export component TranslatePopup inherits Window {
             ActionButton {
                 label: root.copy-label;
                 icon: "M 6 6 L 15 6 L 15 15 L 6 15 Z M 12 3 L 3 3 L 3 12";
+                tint: root.theme-muted;
                 clicked => {
                     root.copy-requested();
                 }
@@ -286,6 +297,7 @@ export component TranslatePopup inherits Window {
             ActionButton {
                 label: root.replace-label;
                 icon: "M 3 6 L 14 6 M 11 3 L 14 6 L 11 9 M 15 12 L 4 12 M 7 9 L 4 12 L 7 15";
+                tint: root.theme-muted;
                 clicked => {
                     root.replace-requested();
                 }
@@ -294,6 +306,7 @@ export component TranslatePopup inherits Window {
             ActionButton {
                 label: root.speak-label;
                 icon: "M 3 7 L 6 7 L 10 3 L 10 15 L 6 11 L 3 11 Z M 12.5 6 C 14.5 7.2 14.5 10.8 12.5 12";
+                tint: root.theme-muted;
                 clicked => {
                     root.speak-requested();
                 }
@@ -304,7 +317,7 @@ export component TranslatePopup inherits Window {
                 label: root.favorite-label;
                 icon: "M 9 2 L 11.2 7 L 16.6 7.6 L 12.4 11.1 L 13.7 16.4 L 9 13.5 L 4.3 16.4 L 5.6 11.1 L 1.4 7.6 L 6.8 7 Z";
                 filled: root.favorited;
-                tint: root.favorited ? #f2c94c : #b9c0cc;
+                tint: root.favorited ? #f2c94c : root.theme-muted;
                 clicked => {
                     root.favorite-requested();
                 }
@@ -317,7 +330,7 @@ export component TranslatePopup inherits Window {
 
             Text {
                 text: root.status-text;
-                color: #646c7a;
+                color: root.theme-muted;
                 font-size: 11px;
                 vertical-alignment: center;
                 overflow: elide;

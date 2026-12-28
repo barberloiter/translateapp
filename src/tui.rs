@@ -27,11 +27,9 @@ use tui_textarea::{Input, TextArea};
 
 use crate::{config, i18n, lang, socket};
 
-const ACCENT: Color = Color::Rgb(124, 156, 255);
-const TEXT: Color = Color::Rgb(230, 233, 239);
-const DIM: Color = Color::Rgb(125, 133, 148);
-const BORDER: Color = Color::Rgb(74, 81, 96);
-const RESULT: Color = Color::Rgb(242, 244, 248);
+fn c(rgb: config::Rgb) -> Color {
+    Color::Rgb(rgb.0, rgb.1, rgb.2)
+}
 
 fn placeholder() -> String {
     t!("tui.placeholder").to_string()
@@ -67,12 +65,21 @@ struct IpcResult {
     result: Result<Value, String>,
 }
 
+/// 设置页里可切换的翻译服务条目。
+#[derive(Clone)]
+struct ProviderInfo {
+    name: String,
+    enabled: bool,
+}
+
 struct App {
     view: View,
     textarea: TextArea<'static>,
     last_source: String,
     result: String,
     provider: String,
+    providers: Vec<ProviderInfo>,
+    active_provider: Option<String>,
     status: String,
     status_error: bool,
     busy: bool,
@@ -83,6 +90,13 @@ struct App {
     ui_language: String,
     auto_speak: bool,
     auto_selection: bool,
+    auto_input_selection: bool,
+    provider_vision: bool,
+    theme_accent: String,
+    theme_background: String,
+    palette: config::Palette,
+    edit_index: Option<usize>,
+    edit_buffer: String,
     hotkey_summary: String,
     settings_index: usize,
     result_scroll: u16,
@@ -101,9 +115,12 @@ impl App {
         settings: bool,
         with_selection: bool,
     ) -> Self {
+        let config = config::load().unwrap_or_default();
+        let palette = config::Palette::from_theme(&config.theme);
+
         let mut textarea = TextArea::default();
         textarea.set_placeholder_text(placeholder());
-        textarea.set_style(Style::default().fg(TEXT));
+        textarea.set_style(Style::default().fg(c(palette.foreground)));
         textarea.set_cursor_line_style(Style::default());
 
         Self {
@@ -112,6 +129,15 @@ impl App {
             last_source: String::new(),
             result: String::new(),
             provider: String::new(),
+            providers: config
+                .providers
+                .iter()
+                .map(|provider| ProviderInfo {
+                    name: provider.name.clone(),
+                    enabled: provider.enabled,
+                })
+                .collect(),
+            active_provider: config::active_provider_name(&config),
             status: String::new(),
             status_error: false,
             busy: false,
@@ -119,11 +145,18 @@ impl App {
             source_lang: lang::AUTO.to_string(),
             target_lang: "zh-CN".into(),
             launch_mode: "window".into(),
-            ui_language: config::load()
-                .map(|config| config.ui.language)
-                .unwrap_or_else(|_| i18n::AUTO.into()),
+            ui_language: config.ui.language.clone(),
             auto_speak: false,
             auto_selection: false,
+            auto_input_selection: config.behavior.auto_input_selection,
+            provider_vision: config::active_provider(&config)
+                .map(|provider| provider.vision)
+                .unwrap_or(false),
+            theme_accent: config.theme.accent.clone(),
+            theme_background: config.theme.background.clone(),
+            palette,
+            edit_index: None,
+            edit_buffer: String::new(),
             hotkey_summary: String::new(),
             settings_index: 0,
             result_scroll: 0,
@@ -213,6 +246,28 @@ impl App {
             PendingKind::State => match result {
                 Ok(value) => {
                     self.provider = text_field(&value, "provider_summary");
+                    self.providers = value
+                        .get("providers")
+                        .and_then(Value::as_array)
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|item| {
+                                    let name = item.get("name").and_then(Value::as_str)?;
+                                    let enabled = item
+                                        .get("enabled")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(true);
+                                    Some(ProviderInfo {
+                                        name: name.to_string(),
+                                        enabled,
+                                    })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(name) = value.get("active_provider").and_then(Value::as_str) {
+                        self.active_provider = Some(name.to_string());
+                    }
                     self.source_lang = text_field(&value, "source_lang");
                     self.target_lang = text_field(&value, "target_lang");
                     self.launch_mode = text_field(&value, "launch_mode");
@@ -223,6 +278,13 @@ impl App {
                     if let Some(value) = value.get("auto_selection").and_then(Value::as_bool) {
                         self.auto_selection = value;
                     }
+                    if let Some(value) = value.get("auto_input_selection").and_then(Value::as_bool) {
+                        self.auto_input_selection = value;
+                    }
+                    if let Some(value) = value.get("provider_vision").and_then(Value::as_bool) {
+                        self.provider_vision = value;
+                    }
+                    self.apply_theme_fields(&value);
                     let daemon_status = text_field(&value, "status");
                     if let Some(error) = value.get("status_error").and_then(Value::as_bool) {
                         self.status_error = error;
@@ -361,6 +423,20 @@ impl App {
                     if let Some(value) = value.get("auto_selection").and_then(Value::as_bool) {
                         self.auto_selection = value;
                     }
+                    if let Some(value) = value.get("auto_input_selection").and_then(Value::as_bool) {
+                        self.auto_input_selection = value;
+                    }
+                    if let Some(value) = value.get("provider_vision").and_then(Value::as_bool) {
+                        self.provider_vision = value;
+                    }
+                    let provider_summary = text_field(&value, "provider_summary");
+                    if !provider_summary.is_empty() {
+                        self.provider = provider_summary;
+                    }
+                    if let Some(name) = value.get("active_provider").and_then(Value::as_str) {
+                        self.active_provider = Some(name.to_string());
+                    }
+                    self.apply_theme_fields(&value);
                     let launch_mode = text_field(&value, "launch_mode");
                     if !launch_mode.is_empty() {
                         self.launch_mode = launch_mode;
@@ -417,7 +493,7 @@ impl App {
     fn set_text(&mut self, text: &str) {
         let mut textarea = TextArea::default();
         textarea.set_placeholder_text(placeholder());
-        textarea.set_style(Style::default().fg(TEXT));
+        textarea.set_style(Style::default().fg(c(self.palette.foreground)));
         textarea.set_cursor_line_style(Style::default());
         for (index, line) in text.split('\n').enumerate() {
             if index > 0 {
@@ -435,6 +511,61 @@ impl App {
             }
             self.textarea.insert_str(line);
         }
+    }
+
+    /// 从 IPC 响应里同步主题色；只有格式合法时才覆盖本地值。
+    fn apply_theme_fields(&mut self, value: &Value) {
+        if let Some(accent) = config::normalize_hex_color(&text_field(value, "theme_accent")) {
+            self.theme_accent = accent;
+        }
+        if let Some(background) =
+            config::normalize_hex_color(&text_field(value, "theme_background"))
+        {
+            self.theme_background = background;
+        }
+        self.update_palette();
+    }
+
+    fn update_palette(&mut self) {
+        let theme = config::Theme {
+            accent: self.theme_accent.clone(),
+            background: self.theme_background.clone(),
+        };
+        self.palette = config::Palette::from_theme(&theme);
+        self.textarea
+            .set_style(Style::default().fg(c(self.palette.foreground)));
+    }
+
+    fn begin_theme_edit(&mut self, index: usize) {
+        self.edit_index = Some(index);
+        self.edit_buffer.clear();
+    }
+
+    fn commit_theme_edit(&mut self) {
+        let Some(index) = self.edit_index.take() else {
+            return;
+        };
+        let raw = self.edit_buffer.trim().to_string();
+        self.edit_buffer.clear();
+        if raw.is_empty() {
+            return;
+        }
+        let Some(color) = config::normalize_hex_color(&raw) else {
+            self.status = t!("status.theme_invalid").to_string();
+            self.status_error = true;
+            return;
+        };
+        let payload = if index == 9 {
+            self.theme_accent = color.clone();
+            json!({ "accent": color })
+        } else {
+            self.theme_background = color.clone();
+            json!({ "background": color })
+        };
+        self.update_palette();
+        self.status = t!("status.theme_saved").to_string();
+        self.status_error = false;
+        self.request("set_theme", payload, PendingKind::Settings);
     }
 
     fn submit(&mut self) {
@@ -583,6 +714,29 @@ impl App {
     }
 
     fn handle_settings_key(&mut self, key: KeyEvent) {
+        if self.edit_index.is_some() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.edit_index = None;
+                    self.edit_buffer.clear();
+                }
+                KeyCode::Enter => self.commit_theme_edit(),
+                KeyCode::Backspace => {
+                    self.edit_buffer.pop();
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && (ch.is_ascii_hexdigit() || ch == '#') =>
+                {
+                    if self.edit_buffer.len() < 7 {
+                        self.edit_buffer.push(ch);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
         let items = self.settings_len();
         match key.code {
             KeyCode::Esc => self.view = View::Translate,
@@ -603,15 +757,20 @@ impl App {
     }
 
     fn settings_len(&self) -> usize {
-        9
+        13
     }
 
     fn adjust_setting(&mut self, dir: i32) {
         match self.settings_index {
             0 => self.toggle_launch_mode(),
             1 => self.cycle_ui_language(dir),
-            4 => self.cycle_language(true, dir),
-            5 => self.cycle_language(false, dir),
+            2 => self.toggle_auto_input_selection(),
+            3 => self.toggle_auto_selection(),
+            4 => self.toggle_auto_speak(),
+            5 => self.cycle_language(true, dir),
+            6 => self.cycle_language(false, dir),
+            7 => self.cycle_provider(dir),
+            8 => self.toggle_provider_vision(),
             _ => {}
         }
     }
@@ -620,37 +779,88 @@ impl App {
         match self.settings_index {
             0 => self.toggle_launch_mode(),
             1 => self.cycle_ui_language(1),
-            2 => {
-                self.auto_speak = !self.auto_speak;
-                let value = self.auto_speak;
-                self.request(
-                    "set_behavior",
-                    json!({ "auto_speak": value }),
-                    PendingKind::Settings,
-                );
-            }
-            3 => {
-                self.auto_selection = !self.auto_selection;
-                let value = self.auto_selection;
-                self.request(
-                    "set_behavior",
-                    json!({ "auto_selection": value }),
-                    PendingKind::Settings,
-                );
-            }
-            4 => self.cycle_language(true, 1),
-            5 => self.cycle_language(false, 1),
-            6 => {}
-            7 => {
+            2 => self.toggle_auto_input_selection(),
+            3 => self.toggle_auto_selection(),
+            4 => self.toggle_auto_speak(),
+            5 => self.cycle_language(true, 1),
+            6 => self.cycle_language(false, 1),
+            7 => self.cycle_provider(1),
+            8 => self.toggle_provider_vision(),
+            9 | 10 => self.begin_theme_edit(self.settings_index),
+            11 => {
                 self.request("open_config", json!({}), PendingKind::OpenConfig);
             }
-            8 => {
+            12 => {
                 self.view = View::Translate;
                 // 用户可能刚改过配置文件，回到主界面时刷新一次翻译服务摘要。
                 self.request("state", json!({}), PendingKind::State);
             }
             _ => {}
         }
+    }
+
+    fn toggle_auto_input_selection(&mut self) {
+        self.auto_input_selection = !self.auto_input_selection;
+        let value = self.auto_input_selection;
+        self.request(
+            "set_behavior",
+            json!({ "auto_input_selection": value }),
+            PendingKind::Settings,
+        );
+    }
+
+    fn toggle_auto_selection(&mut self) {
+        self.auto_selection = !self.auto_selection;
+        let value = self.auto_selection;
+        self.request(
+            "set_behavior",
+            json!({ "auto_selection": value }),
+            PendingKind::Settings,
+        );
+    }
+
+    fn toggle_auto_speak(&mut self) {
+        self.auto_speak = !self.auto_speak;
+        let value = self.auto_speak;
+        self.request(
+            "set_behavior",
+            json!({ "auto_speak": value }),
+            PendingKind::Settings,
+        );
+    }
+
+    fn toggle_provider_vision(&mut self) {
+        self.provider_vision = !self.provider_vision;
+        let value = self.provider_vision;
+        self.request(
+            "set_provider_vision",
+            json!({ "enabled": value }),
+            PendingKind::Settings,
+        );
+    }
+
+    /// 在配置文件的翻译服务列表里循环切换当前使用的服务。
+    fn cycle_provider(&mut self, dir: i32) {
+        if self.providers.is_empty() {
+            return;
+        }
+        let len = self.providers.len() as i32;
+        let current = self
+            .active_provider
+            .as_deref()
+            .and_then(|name| self.providers.iter().position(|p| p.name == name));
+        let next = match current {
+            Some(index) => (index as i32 + dir).rem_euclid(len) as usize,
+            None if dir >= 0 => 0,
+            None => (len - 1) as usize,
+        };
+        let name = self.providers[next].name.clone();
+        self.active_provider = Some(name.clone());
+        self.request(
+            "set_provider",
+            json!({ "name": name }),
+            PendingKind::Settings,
+        );
     }
 
     fn toggle_launch_mode(&mut self) {
@@ -705,6 +915,11 @@ impl App {
 
     fn draw(&mut self, frame: &mut ratatui::Frame) {
         let area = frame.area();
+        // 先铺满主题背景；后续文本只设置前景色，会保留这里的背景。
+        frame.render_widget(
+            Block::default().style(Style::default().bg(c(self.palette.background))),
+            area,
+        );
         let chunks = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
@@ -731,7 +946,9 @@ impl App {
             Paragraph::new(Line::from(vec![
                 Span::styled(
                     " TranslateApp ",
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(c(self.palette.accent))
+                        .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
                     if self.view == View::Settings {
@@ -739,7 +956,7 @@ impl App {
                     } else {
                         format!("· {}", t!("tui.mode.translate"))
                     },
-                    Style::default().fg(DIM),
+                    Style::default().fg(c(self.palette.muted)),
                 ),
             ])),
             columns[0],
@@ -747,7 +964,7 @@ impl App {
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 format!("{} ", self.provider),
-                Style::default().fg(DIM),
+                Style::default().fg(c(self.palette.muted)),
             )))
             .alignment(ratatui::layout::Alignment::Right),
             columns[1],
@@ -761,17 +978,20 @@ impl App {
             Paragraph::new(Line::from(vec![
                 Span::styled(
                     format!(" {} ", lang::label(&self.source_lang)),
-                    Style::default().fg(TEXT),
+                    Style::default().fg(c(self.palette.foreground)),
                 ),
-                Span::styled("⇄  ", Style::default().fg(ACCENT)),
-                Span::styled(lang::label(&self.target_lang), Style::default().fg(TEXT)),
+                Span::styled("⇄  ", Style::default().fg(c(self.palette.accent))),
+                Span::styled(
+                    lang::label(&self.target_lang),
+                    Style::default().fg(c(self.palette.foreground)),
+                ),
             ])),
             columns[0],
         );
         frame.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 format!("{} ", t!("tui.swap_hint")),
-                Style::default().fg(DIM),
+                Style::default().fg(c(self.palette.muted)),
             )))
             .alignment(ratatui::layout::Alignment::Right),
             columns[1],
@@ -786,12 +1006,14 @@ impl App {
         let input_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER))
+            .border_style(Style::default().fg(c(self.palette.border)))
             .padding(Padding::horizontal(1))
             .title(Span::styled(
                 format!(" {} ", t!("tui.source")),
-                Style::default().fg(ACCENT),
+                Style::default().fg(c(self.palette.accent)),
             ));
+        self.textarea
+            .set_style(Style::default().fg(c(self.palette.foreground)));
         self.textarea.set_block(input_block);
         frame.render_widget(&self.textarea, chunks[0]);
 
@@ -803,9 +1025,12 @@ impl App {
         let result_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER))
+            .border_style(Style::default().fg(c(self.palette.border)))
             .padding(Padding::horizontal(1))
-            .title(Span::styled(title, Style::default().fg(ACCENT)));
+            .title(Span::styled(
+                title,
+                Style::default().fg(c(self.palette.accent)),
+            ));
 
         let result_text = if self.busy {
             t!("tui.translating").to_string()
@@ -815,9 +1040,9 @@ impl App {
             self.result.clone()
         };
         let style = if !self.busy && self.result.is_empty() {
-            Style::default().fg(DIM)
+            Style::default().fg(c(self.palette.muted))
         } else {
-            Style::default().fg(RESULT)
+            Style::default().fg(c(self.palette.foreground))
         };
         let paragraph = Paragraph::new(result_text)
             .block(result_block)
@@ -843,12 +1068,16 @@ impl App {
             ),
             (t!("ui.language").to_string(), i18n::label(&self.ui_language)),
             (
-                t!("settings.auto_speak").to_string(),
-                on_off(self.auto_speak),
+                t!("settings.auto_input").to_string(),
+                on_off(self.auto_input_selection),
             ),
             (
                 t!("settings.auto_selection").to_string(),
                 on_off(self.auto_selection),
+            ),
+            (
+                t!("settings.auto_speak").to_string(),
+                on_off(self.auto_speak),
             ),
             (
                 t!("settings.source_lang").to_string(),
@@ -859,6 +1088,18 @@ impl App {
                 lang::label(&self.target_lang),
             ),
             (t!("settings.provider").to_string(), self.provider.clone()),
+            (
+                t!("settings.provider_vision").to_string(),
+                on_off(self.provider_vision),
+            ),
+            (
+                t!("settings.theme_accent").to_string(),
+                self.theme_accent.clone(),
+            ),
+            (
+                t!("settings.theme_background").to_string(),
+                self.theme_background.clone(),
+            ),
             (
                 t!("settings.open_config").to_string(),
                 t!("common.enter").to_string(),
@@ -874,21 +1115,25 @@ impl App {
             let selected = index == self.settings_index;
             let marker = if selected { "› " } else { "  " };
             let label_style = if selected {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(c(self.palette.accent))
+                    .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(TEXT)
+                Style::default().fg(c(self.palette.foreground))
             };
             let value_style = if selected {
-                Style::default().fg(Color::White)
+                Style::default()
+                    .fg(c(self.palette.foreground))
+                    .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(DIM)
+                Style::default().fg(c(self.palette.muted))
             };
             lines.push(Line::from(vec![
                 Span::styled(format!("{marker}{label}"), label_style),
                 Span::raw("    "),
                 Span::styled(value.clone(), value_style),
             ]));
-            if index == 5 {
+            if index == 6 {
                 lines.push(Line::from(""));
             }
         }
@@ -896,11 +1141,11 @@ impl App {
         let list_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER))
+            .border_style(Style::default().fg(c(self.palette.border)))
             .padding(Padding::horizontal(1))
             .title(Span::styled(
                 format!(" {} ", t!("tui.settings_title")),
-                Style::default().fg(ACCENT),
+                Style::default().fg(c(self.palette.accent)),
             ));
         frame.render_widget(Paragraph::new(lines).block(list_block), chunks[0]);
 
@@ -912,16 +1157,16 @@ impl App {
         let hotkey_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(BORDER))
+            .border_style(Style::default().fg(c(self.palette.border)))
             .padding(Padding::horizontal(1))
             .title(Span::styled(
                 format!(" {} ", t!("tui.hotkeys_title")),
-                Style::default().fg(DIM),
+                Style::default().fg(c(self.palette.muted)),
             ));
         frame.render_widget(
             Paragraph::new(hotkey_text)
                 .block(hotkey_block)
-                .style(Style::default().fg(DIM))
+                .style(Style::default().fg(c(self.palette.muted)))
                 .wrap(Wrap { trim: true }),
             chunks[1],
         );
@@ -929,12 +1174,32 @@ impl App {
 
     fn draw_footer(&self, frame: &mut ratatui::Frame, area: Rect) {
         let status_style = if self.busy {
-            Style::default().fg(ACCENT)
+            Style::default().fg(c(self.palette.accent))
         } else if self.status_error {
             Style::default().fg(Color::Rgb(255, 154, 154))
         } else {
-            Style::default().fg(DIM)
+            Style::default().fg(c(self.palette.muted))
         };
+        if let Some(index) = self.edit_index {
+            let label = if index == 9 {
+                t!("settings.theme_accent")
+            } else {
+                t!("settings.theme_background")
+            };
+            let text = vec![
+                Line::from(Span::styled(
+                    format!(" {label}: {}_", self.edit_buffer),
+                    Style::default().fg(c(self.palette.accent)),
+                )),
+                Line::from(Span::styled(
+                    format!(" {}", t!("tui.help.theme_edit")),
+                    Style::default().fg(c(self.palette.muted)),
+                )),
+            ];
+            frame.render_widget(Paragraph::new(text), area);
+            return;
+        }
+
         let help = if self.view == View::Settings {
             t!("tui.help.settings").to_string()
         } else {
@@ -942,7 +1207,10 @@ impl App {
         };
         let text = vec![
             Line::from(Span::styled(format!(" {}", self.status), status_style)),
-            Line::from(Span::styled(format!(" {help}"), Style::default().fg(DIM))),
+            Line::from(Span::styled(
+                format!(" {help}"),
+                Style::default().fg(c(self.palette.muted)),
+            )),
         ];
         frame.render_widget(Paragraph::new(text), area);
     }

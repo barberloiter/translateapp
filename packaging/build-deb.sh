@@ -5,7 +5,11 @@ cd "$(dirname "$0")/.."
 
 version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
 arch="$(dpkg --print-architecture)"
-root="dist/translateapp_${version}_${arch}"
+# 打包暂存目录放在系统临时目录：仓库所在文件系统可能不支持 Unix 权限
+# （如 NTFS/exFAT 挂载为 777），而 dpkg-deb 要求 DEBIAN 目录权限在 0755-0775 之间。
+staging="$(mktemp -d)"
+trap 'rm -rf "$staging"' EXIT
+root="$staging/translateapp_${version}_${arch}"
 deb="dist/translateapp_${version}_${arch}.deb"
 
 cargo build --release

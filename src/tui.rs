@@ -513,6 +513,13 @@ impl App {
         }
     }
 
+    /// Ctrl+F：清空当前要翻译的内容。
+    fn clear_input(&mut self) {
+        self.set_text("");
+        self.status = t!("status.input_cleared").to_string();
+        self.status_error = false;
+    }
+
     /// 从 IPC 响应里同步主题色；只有格式合法时才覆盖本地值。
     fn apply_theme_fields(&mut self, value: &Value) {
         if let Some(accent) = config::normalize_hex_color(&text_field(value, "theme_accent")) {
@@ -685,6 +692,7 @@ impl App {
                 KeyCode::Char('r') => self.speak_result(),
                 KeyCode::Char('y') => self.copy_result(),
                 KeyCode::Char('d') => self.favorite_result(),
+                KeyCode::Char('f') => self.clear_input(),
                 KeyCode::Char('j') => self.textarea.insert_newline(),
                 _ => {}
             }
@@ -705,7 +713,8 @@ impl App {
             KeyCode::PageDown => {
                 self.result_scroll = self.result_scroll.saturating_add(5);
             }
-            KeyCode::Esc => {}
+            // 翻译界面下 Esc 直接退出；设置页的 Esc 仍由 handle_settings_key 处理（返回）。
+            KeyCode::Esc => return true,
             _ => {
                 self.textarea.input(Input::from(key));
             }

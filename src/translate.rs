@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use crate::config::{active_provider, config_path, Config, ProviderConfig};
+use crate::dictionary;
 
 pub struct Output {
     pub text: String,
@@ -11,6 +12,11 @@ pub struct Output {
 }
 
 pub async fn translate(config: &Config, text: &str) -> Result<Output> {
+    // 词典优先：词语/短语先查本地词典，未命中再调用翻译 API。
+    if let Some(output) = dictionary::lookup(config, text) {
+        return Ok(output);
+    }
+
     let provider = active_provider(config).context(format!(
         "未配置可用的翻译服务，请编辑 {}",
         config_path().display()

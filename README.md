@@ -17,7 +17,7 @@ TranslateApp 由三个可执行文件组成：
 - `translateapp-tui`：终端界面（ratatui）。
 - `translateapp-popup`：划词弹窗（Slint），按需启动；关闭后保留 45 秒再退出。
 
-当前版本 `0.3.0`，仅在 **Debian 13 + KDE Plasma 6 Wayland** 上实测。**X11 未支持。**
+当前版本 `0.4.0`，仅在 **Debian 13 + KDE Plasma 6 Wayland** 上实测。**X11 未支持。**
 
 项目地址：<https://github.com/barberloiter/translateapp>
 
@@ -28,6 +28,7 @@ TranslateApp 由三个可执行文件组成：
 - 输入翻译：在 TUI 中输入文本翻译；打开 TUI 时会自动启动后端。可在设置中开启/关闭“自动填入选区”。
 - 截图翻译：KDE 下用 Spectacle 框选，其他 Wayland 桌面走 portal；模型开启图片翻译时优先交给模型，否则用 Tesseract OCR。
 - 翻译服务：OpenAI 兼容接口（OpenAI、Ollama、vLLM 等）、DeepL、LibreTranslate。
+- 本地词典：在配置文件里声明词典文件及语种方向；查询词语时优先使用词典，未命中再调用翻译 API。
 - 主题配色：可自定义主题色和背景色，支持 `1f1f1f`、`#119916` 等 6 位十六进制颜色。
 - 自动划词：监听选区变化自动弹出（默认关闭），带防抖和去重。
 - 收藏、朗读、10 种界面语言。
@@ -74,12 +75,12 @@ Fedora / Arch 请安装对应的 `-devel` / 开发包。
 
 ### 安装
 
-发布包不提交到仓库，从 GitHub Releases 下载对应文件。当前版本为 `0.3.0`。
+发布包不提交到仓库，从 GitHub Releases 下载对应文件。当前版本为 `0.4.0`。
 
 #### Debian / Ubuntu（.deb）
 
 ```bash
-sudo apt install ./translateapp_0.3.0_amd64.deb
+sudo apt install ./translateapp_0.4.0_amd64.deb
 ```
 
 安装内容：
@@ -92,7 +93,7 @@ sudo apt install ./translateapp_0.3.0_amd64.deb
 #### Fedora / RHEL（.rpm）
 
 ```bash
-sudo dnf install ./translateapp-0.3.0-1.x86_64.rpm
+sudo dnf install ./translateapp-0.4.0-1.x86_64.rpm
 ```
 
 rpm 在 Debian 上构建，未在 Fedora/RHEL 实机安装验证。如果依赖包名不一致，需要先按发行版仓库安装对应依赖。
@@ -100,19 +101,19 @@ rpm 在 Debian 上构建，未在 Fedora/RHEL 实机安装验证。如果依赖�
 #### AppImage
 
 ```bash
-chmod +x translateapp-0.3.0-x86_64.AppImage
-./translateapp-0.3.0-x86_64.AppImage
+chmod +x translateapp-0.4.0-x86_64.AppImage
+./translateapp-0.4.0-x86_64.AppImage
 ```
 
 AppImage 不安装文件，也不安装开机自启动。它仍需要系统提供 `curl`、`wl-clipboard`、`wtype`、`tesseract`、`spectacle` 等运行时依赖。系统没有 FUSE 时可以使用：
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.3.0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.4.0-x86_64.AppImage
 ```
 
 #### Arch Linux（PKGBUILD）
 
-把 `translateapp-0.3.0.tar.gz` 和 `PKGBUILD` 放在同一目录，把 `sha256sums` 中的 `SKIP` 换成 tarball 的真实 SHA256，然后：
+把 `translateapp-0.4.0.tar.gz` 和 `PKGBUILD` 放在同一目录，把 `sha256sums` 中的 `SKIP` 换成 tarball 的真实 SHA256，然后：
 
 ```bash
 makepkg -si
@@ -123,8 +124,8 @@ PKGBUILD 未在 Arch 环境中构建验证。
 #### 从源码 / 手动安装
 
 ```bash
-tar -xzf translateapp-0.3.0.tar.gz
-cd translateapp-0.3.0
+tar -xzf translateapp-0.4.0.tar.gz
+cd translateapp-0.4.0
 cargo build --release
 
 sudo install -m755 target/release/translateapp       /usr/local/bin/
@@ -311,6 +312,7 @@ launch_mode = "window"
 - `ocr_langs`：Tesseract 语言串，例如 `chi_sim+eng`；需要安装对应语言包。
 - `providers`：翻译服务列表，可以添加多个。当前使用的服务由顶层 `active_provider` 指定，也可以在 TUI 设置页（F2）里用 ←/→ 切换；`active_provider` 留空时使用第一个 `enabled = true` 的服务。没有失败自动降级。
 - `active_provider`：可选。当前选用的翻译服务名称（`providers` 里的 `name`），在设置界面切换后自动写入。
+- `dictionaries`：可选。本地词典列表，可配置多个，详见下方“本地词典”。
 - `vision`：该服务是否支持图片输入。开启后截图翻译会优先把截图交给模型识别并翻译，失败再回退 Tesseract OCR；仅 OpenAI 兼容服务可用。
 - `send_lang_fields`：可选。本地 OpenAI 兼容 endpoint 默认会在请求体顶层附带 `source_lang`/`target_lang`，适用于会忽略 system prompt 的本地翻译服务；如果服务拒绝这两个字段，设为 `false`；远程兼容服务需要时设为 `true`。
 - `behavior.auto_speak`：翻译完成后自动朗读。
@@ -357,6 +359,42 @@ api_key = ""
 enabled = true
 ```
 
+#### 本地词典
+
+在配置文件里声明词典文件及语种方向后，查询词语（单词或短语）时会优先使用词典，词典中没有再调用翻译 API：
+
+```toml
+[[dictionaries]]
+name = "英汉词典"
+path = "~/dictionaries/en-zh.txt"
+source_lang = "en"
+target_lang = "zh-CN"
+```
+
+- `name`：可选。词典显示名称，命中时作为译文来源展示；留空时使用文件名。
+- `path`：词典文件路径，支持 `~` 展开。
+- `source_lang` / `target_lang`：词典的语种方向，代码与翻译语言一致（如 `en`、`zh-CN`）。当前翻译方向与词典方向一致或相反时都会使用词典（例如词典为英→汉，汉→英时通过逆向索引查询）。源语言为 `auto` 时按文本探测结果匹配。
+
+词典文件为纯文本，每行一条，支持以下分隔方式（按优先级）：
+
+```text
+# 以 # 开头的行是注释，空行会被跳过
+hello	你好
+hello: 你好
+hello：你好
+hello=你好
+hello 你好
+apple pie	苹果派；苹果饼
+```
+
+同一词条的多条释义会合并显示；词条不区分大小写，查询时会自动去掉末尾标点。词典文件修改后下次查询自动重新加载。
+
+推荐词典：[ECDICT](https://github.com/skywind3000/ECDICT)（MIT 协议，约 77 万英汉词条，含音标）。它提供的是 `ecdict.csv` 格式，用仓库自带脚本转换后即可按上面的方式配置：
+
+```bash
+python3 scripts/ecdict-convert.py ecdict.csv ~/dictionaries/ecdict-en-zh.txt
+```
+
 API Key 以明文保存在 `config.toml` 中，建议限制权限：
 
 ```bash
@@ -387,6 +425,7 @@ chmod 600 ~/.config/translateapp/config.toml
 | `Ctrl+R` | 朗读译文 |
 | `Ctrl+Y` | 复制译文 |
 | `Ctrl+D` | 收藏/取消收藏 |
+| `Ctrl+F` | 清空当前要翻译的内容 |
 | `F2` | 打开/关闭设置页 |
 | `Ctrl+Q` / `Ctrl+C` | 退出 |
 | `PageUp` / `PageDown` | 滚动译文 |
@@ -449,6 +488,7 @@ target/release/translateapp-popup
 │   ├── hotkeys.rs / selection*.rs 快捷键与选区监听
 │   ├── screenshot.rs / ocr.rs    截图与 OCR
 │   ├── translate.rs / tts.rs     翻译与朗读
+│   ├── dictionary.rs             本地词典查询
 │   ├── config.rs / favorites.rs  配置与收藏
 │   ├── popup.rs / popup_host.rs  弹窗进程与生命周期
 │   ├── tui.rs / terminal.rs      终端界面
@@ -477,7 +517,7 @@ TranslateApp consists of three executables:
 - `translateapp-tui` — terminal UI built with ratatui.
 - `translateapp-popup` — Slint selection popup, started on demand and kept alive for 45 seconds after closing.
 
-Version `0.3.0` has only been tested on **Debian 13 + KDE Plasma 6 Wayland**. **X11 is not supported.**
+Version `0.4.0` has only been tested on **Debian 13 + KDE Plasma 6 Wayland**. **X11 is not supported.**
 
 Project: <https://github.com/barberloiter/translateapp>
 
@@ -488,6 +528,7 @@ Project: <https://github.com/barberloiter/translateapp>
 - Input translation in the TUI; the TUI starts the backend if needed. Auto-filling the selection can be toggled in settings.
 - Screenshot translation with Spectacle on KDE or the portal on other Wayland desktops; when the model supports image input it translates the image directly, otherwise Tesseract OCR is used.
 - Providers: OpenAI-compatible APIs (OpenAI, Ollama, vLLM, …), DeepL and LibreTranslate.
+- Local dictionaries: declare dictionary files and their language directions in the config; word lookups use the dictionary first and fall back to the translation API when the word is missing.
 - Theme colors: customizable accent and background colors as 6-digit hex such as `1f1f1f` or `#119916`.
 - Automatic selection translation (off by default) with debounce and duplicate suppression.
 - Favorites, text-to-speech and 10 UI languages.
@@ -534,12 +575,12 @@ On Fedora and Arch, install the corresponding `-devel` packages.
 
 ### Installation
 
-Packages are not committed to the repository; download them from GitHub Releases. The current version is `0.3.0`.
+Packages are not committed to the repository; download them from GitHub Releases. The current version is `0.4.0`.
 
 #### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./translateapp_0.3.0_amd64.deb
+sudo apt install ./translateapp_0.4.0_amd64.deb
 ```
 
 The package installs:
@@ -552,7 +593,7 @@ The package installs:
 #### Fedora / RHEL (.rpm)
 
 ```bash
-sudo dnf install ./translateapp-0.3.0-1.x86_64.rpm
+sudo dnf install ./translateapp-0.4.0-1.x86_64.rpm
 ```
 
 The rpm was built on Debian and has not been installed on Fedora/RHEL. Install any missing dependencies from the distribution repositories first.
@@ -560,19 +601,19 @@ The rpm was built on Debian and has not been installed on Fedora/RHEL. Install a
 #### AppImage
 
 ```bash
-chmod +x translateapp-0.3.0-x86_64.AppImage
-./translateapp-0.3.0-x86_64.AppImage
+chmod +x translateapp-0.4.0-x86_64.AppImage
+./translateapp-0.4.0-x86_64.AppImage
 ```
 
 The AppImage does not install files or an autostart entry. It still needs system-provided `curl`, `wl-clipboard`, `wtype`, `tesseract`, `spectacle`, etc. Without FUSE:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.3.0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.4.0-x86_64.AppImage
 ```
 
 #### Arch Linux (PKGBUILD)
 
-Put `translateapp-0.3.0.tar.gz` and `PKGBUILD` in the same directory, replace `SKIP` in `sha256sums` with the real SHA256, then:
+Put `translateapp-0.4.0.tar.gz` and `PKGBUILD` in the same directory, replace `SKIP` in `sha256sums` with the real SHA256, then:
 
 ```bash
 makepkg -si
@@ -583,8 +624,8 @@ The PKGBUILD has not been built in an Arch environment.
 #### From source / manual installation
 
 ```bash
-tar -xzf translateapp-0.3.0.tar.gz
-cd translateapp-0.3.0
+tar -xzf translateapp-0.4.0.tar.gz
+cd translateapp-0.4.0
 cargo build --release
 
 sudo install -m755 target/release/translateapp       /usr/local/bin/
@@ -771,6 +812,7 @@ Fields:
 - `ocr_langs`: Tesseract language string, e.g. `chi_sim+eng`; install matching language packs.
 - `providers`: translation services; you can add several. The active one is chosen by the top-level `active_provider`, or switched in the TUI settings (F2) with `←`/`→`; when `active_provider` is empty, the first entry with `enabled = true` is used. There is no automatic failover.
 - `active_provider`: optional. Name (`name` field) of the currently selected service; written automatically when you switch in the settings UI.
+- `dictionaries`: optional. Local dictionary list; see “Local dictionaries” below.
 - `vision`: whether the service accepts image input. When enabled, screenshot translation sends the image to the model first and falls back to Tesseract OCR on failure; OpenAI-compatible services only.
 - `send_lang_fields`: optional. Local OpenAI-compatible endpoints automatically send top-level `source_lang`/`target_lang`, which helps translation servers that ignore system prompts. Set `false` if the server rejects these fields; set `true` for a remote server that needs them.
 - `behavior.auto_speak`: speak the translation automatically.
@@ -819,6 +861,41 @@ api_key = ""
 enabled = true
 ```
 
+#### Local dictionaries
+
+Declare dictionary files and their language directions in the config; word lookups (single words or short phrases) then use the dictionary first and fall back to the translation API when the word is missing:
+
+```toml
+[[dictionaries]]
+name = "English-Chinese"
+path = "~/dictionaries/en-zh.txt"
+source_lang = "en"
+target_lang = "zh-CN"
+```
+
+- `name`: optional. Display name of the dictionary, shown as the result source; the file name is used when empty.
+- `path`: path to the dictionary file; `~` is expanded.
+- `source_lang` / `target_lang`: language direction of the dictionary, using the same codes as the translation languages (e.g. `en`, `zh-CN`). The dictionary is used when the current translation direction matches it or is the reverse (e.g. a dictionary for en→zh also serves zh→en through a reverse index). With source language `auto`, the detected language of the text is matched.
+
+Dictionary files are plain text, one entry per line, with the following separators (in priority order):
+
+```text
+# Lines starting with # are comments; blank lines are skipped
+hello	你好
+hello: 你好
+hello=你好
+hello 你好
+apple pie	苹果派；苹果饼
+```
+
+Multiple definitions of the same entry are merged; entries are case-insensitive and trailing punctuation is stripped from lookups. Modified dictionary files are reloaded automatically on the next lookup.
+
+Recommended dictionary: [ECDICT](https://github.com/skywind3000/ECDICT) (MIT license, ~770k English–Chinese entries with phonetics). It ships as `ecdict.csv`; convert it with the bundled script and configure it as shown above:
+
+```bash
+python3 scripts/ecdict-convert.py ecdict.csv ~/dictionaries/ecdict-en-zh.txt
+```
+
 API keys are stored in plaintext in `config.toml`. Restrict permissions:
 
 ```bash
@@ -849,6 +926,7 @@ The effective keys are determined by KDE. If a preferred key is already taken, K
 | `Ctrl+R` | Speak the result |
 | `Ctrl+Y` | Copy the result |
 | `Ctrl+D` | Add/remove favorite |
+| `Ctrl+F` | Clear the input |
 | `F2` | Toggle settings |
 | `Ctrl+Q` / `Ctrl+C` | Quit |
 | `PageUp` / `PageDown` | Scroll the result |
@@ -911,6 +989,7 @@ Packaging scripts are in `packaging/`:
 │   ├── hotkeys.rs / selection*.rs hotkeys and selection watching
 │   ├── screenshot.rs / ocr.rs    screenshot capture and OCR
 │   ├── translate.rs / tts.rs     translation and speech
+│   ├── dictionary.rs             local dictionary lookup
 │   ├── config.rs / favorites.rs  configuration and favorites
 │   ├── popup.rs / popup_host.rs  popup process and lifecycle
 │   ├── tui.rs / terminal.rs      terminal UI

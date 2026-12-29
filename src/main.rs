@@ -2,6 +2,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 mod action;
 mod config;
+mod dictionary;
 mod engine;
 mod favorites;
 mod hotkeys;

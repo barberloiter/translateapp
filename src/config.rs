@@ -59,6 +59,20 @@ pub struct ProviderConfig {
     pub send_lang_fields: Option<bool>,
 }
 
+/// 本地词典条目：查询词语时优先使用，未命中再调用翻译 API。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DictionaryConfig {
+    /// 词典显示名称（作为译文来源展示）；留空时使用文件名。
+    #[serde(default)]
+    pub name: String,
+    /// 词典文件路径，支持 ~ 展开。
+    pub path: String,
+    /// 词典的源语言，如 en。
+    pub source_lang: String,
+    /// 词典的目标语言，如 zh-CN。
+    pub target_lang: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Behavior {
     #[serde(default)]
@@ -221,6 +235,9 @@ pub struct Config {
     /// 留空时回退到第一个 `enabled = true` 的服务，兼容旧配置。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_provider: Option<String>,
+    /// 本地词典列表；查询词语时优先使用，未命中再调用翻译 API。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dictionaries: Vec<DictionaryConfig>,
     #[serde(default)]
     pub behavior: Behavior,
     #[serde(default)]
@@ -248,6 +265,7 @@ impl Default for Config {
                 send_lang_fields: None,
             }],
             active_provider: None,
+            dictionaries: Vec::new(),
             behavior: Behavior::default(),
             ui: Ui::default(),
             theme: Theme::default(),
@@ -428,6 +446,29 @@ mod tests {
         config.providers = vec![provider("a", true)];
         config.active_provider = Some("missing".into());
         assert_eq!(active_provider_name(&config).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn dictionaries_round_trip_through_toml() {
+        let mut config = Config::default();
+        config.active_provider = Some("openai".into());
+        config.dictionaries.push(DictionaryConfig {
+            name: "英汉词典".into(),
+            path: "~/dicts/en-zh.txt".into(),
+            source_lang: "en".into(),
+            target_lang: "zh-CN".into(),
+        });
+
+        // 应用保存配置时（如切换语言/服务）必须原样保留 [[dictionaries]]。
+        let text = toml::to_string_pretty(&config).unwrap();
+        let parsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.dictionaries.len(), 1);
+        assert_eq!(parsed.dictionaries[0].name, "英汉词典");
+        assert_eq!(parsed.dictionaries[0].path, "~/dicts/en-zh.txt");
+        assert_eq!(parsed.dictionaries[0].source_lang, "en");
+        assert_eq!(parsed.dictionaries[0].target_lang, "zh-CN");
+        assert_eq!(parsed.active_provider.as_deref(), Some("openai"));
+        assert_eq!(parsed.providers.len(), config.providers.len());
     }
 
     #[test]

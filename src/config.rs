@@ -117,11 +117,6 @@ pub fn parse_hex_color(value: &str) -> Option<Rgb> {
     Some((red, green, blue))
 }
 
-/// 统一保存为 `#rrggbb`，便于配置文件阅读。
-pub fn normalize_hex_color(value: &str) -> Option<String> {
-    parse_hex_color(value).map(hex_color)
-}
-
 pub fn hex_color(rgb: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
 }

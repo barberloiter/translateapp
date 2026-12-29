@@ -243,8 +243,6 @@ async fn handle_query(query: ipc::Query, popup: &Arc<Host>, shared: &Arc<Shared>
                 "auto_selection": shared.auto_selection.load(Ordering::Relaxed),
                 "auto_input_selection": config.behavior.auto_input_selection,
                 "provider_vision": config::active_provider(&config).map(|p| p.vision).unwrap_or(false),
-                "theme_accent": config.theme.accent,
-                "theme_background": config.theme.background,
                 "launch_mode": config.tui.launch_mode,
                 "hotkey_summary": hotkey_summary(shared),
                 "status": get(&shared.status),
@@ -414,36 +412,6 @@ async fn handle_query(query: ipc::Query, popup: &Arc<Host>, shared: &Arc<Shared>
             Ok(json!({
                 "provider_summary": summary,
                 "active_provider": config::active_provider_name(&config),
-            }))
-        }
-
-        Query::SetTheme { accent, background } => {
-            let accent = match accent {
-                Some(value) => Some(
-                    config::normalize_hex_color(&value)
-                        .ok_or_else(|| t!("status.theme_invalid").to_string())?,
-                ),
-                None => None,
-            };
-            let background = match background {
-                Some(value) => Some(
-                    config::normalize_hex_color(&value)
-                        .ok_or_else(|| t!("status.theme_invalid").to_string())?,
-                ),
-                None => None,
-            };
-            update_config(move |config| {
-                if let Some(value) = accent {
-                    config.theme.accent = value;
-                }
-                if let Some(value) = background {
-                    config.theme.background = value;
-                }
-            });
-            let config = config::load().map_err(|err| format!("{err:#}"))?;
-            Ok(json!({
-                "theme_accent": config.theme.accent,
-                "theme_background": config.theme.background,
             }))
         }
 

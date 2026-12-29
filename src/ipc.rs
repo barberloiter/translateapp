@@ -45,10 +45,6 @@ pub enum Query {
     SetProvider {
         name: Option<String>,
     },
-    SetTheme {
-        accent: Option<String>,
-        background: Option<String>,
-    },
     SetLaunchMode {
         mode: String,
     },
@@ -119,10 +115,6 @@ impl Query {
             },
             "set_provider" => Query::SetProvider {
                 name: string("name"),
-            },
-            "set_theme" => Query::SetTheme {
-                accent: string("accent"),
-                background: string("background"),
             },
             "set_launch_mode" => Query::SetLaunchMode {
                 mode: required("mode")?,

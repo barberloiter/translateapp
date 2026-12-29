@@ -2,7 +2,9 @@
 //! - window：每次快捷键都新开一个终端窗口；
 //! - resident：只开一个专用窗口，之后快捷键只把它提到最前。
 //!
-//! 不写死 Konsole：优先 `$TERMINAL`，其次 `xdg-terminal-exec`，再按常见终端回退。
+//! 不写死具体终端：优先 `$TERMINAL`，其次系统默认的 `x-terminal-emulator`
+//! （Debian/Ubuntu 的 update-alternatives，如 kitty），再其次 `xdg-terminal-exec`，
+//! 最后按常见终端回退。
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -53,6 +55,26 @@ fn which(program: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// 跟着符号链接一路解析到真实可执行文件；`x-terminal-emulator` 就是指向
+/// 系统默认终端的链接，解析后才能按真实程序的参数风格启动。
+fn resolve_executable(path: &Path) -> PathBuf {
+    let mut current = path.to_path_buf();
+    for _ in 0..10 {
+        let Ok(target) = std::fs::read_link(&current) else {
+            break;
+        };
+        current = if target.is_absolute() {
+            target
+        } else {
+            current
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(target)
+        };
+    }
+    current
+}
+
 fn classify(program: &str) -> Family {
     match Path::new(program)
         .file_name()
@@ -94,6 +116,18 @@ fn detect() -> Option<Terminal> {
                     family: classify(program),
                 });
             }
+        }
+    }
+
+    // 系统默认终端（update-alternatives 管理，本机如 kitty）。
+    if let Some(link) = which("x-terminal-emulator") {
+        let real = resolve_executable(&link);
+        if let Some(name) = real.file_name().and_then(|value| value.to_str()) {
+            return Some(Terminal {
+                program: real.to_string_lossy().into_owned(),
+                prefix: Vec::new(),
+                family: classify(name),
+            });
         }
     }
 

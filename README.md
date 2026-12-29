@@ -17,7 +17,7 @@ TranslateApp 由三个可执行文件组成：
 - `translateapp-tui`：终端界面（ratatui）。
 - `translateapp-popup`：划词弹窗（Slint），按需启动；关闭后保留 45 秒再退出。
 
-当前版本 `0.4.0`，仅在 **Debian 13 + KDE Plasma 6 Wayland** 上实测。**X11 未支持。**
+当前版本 `0.5.0`，仅在 **Debian 13 + KDE Plasma 6 Wayland** 上实测。**X11 未支持。**
 
 项目地址：<https://github.com/barberloiter/translateapp>
 
@@ -29,7 +29,7 @@ TranslateApp 由三个可执行文件组成：
 - 截图翻译：KDE 下用 Spectacle 框选，其他 Wayland 桌面走 portal；模型开启图片翻译时优先交给模型，否则用 Tesseract OCR。
 - 翻译服务：OpenAI 兼容接口（OpenAI、Ollama、vLLM 等）、DeepL、LibreTranslate。
 - 本地词典：在配置文件里声明词典文件及语种方向；查询词语时优先使用词典，未命中再调用翻译 API。
-- 主题配色：可自定义主题色和背景色，支持 `1f1f1f`、`#119916` 等 6 位十六进制颜色。
+- 界面配色：终端界面（TUI）完全跟随系统默认终端的配色，不使用自定义皮肤；划词弹窗仍可通过 `[theme]` 自定义主题色和背景色（`1f1f1f`、`#119916` 等 6 位十六进制颜色）。
 - 自动划词：监听选区变化自动弹出（默认关闭），带防抖和去重。
 - 收藏、朗读、10 种界面语言。
 
@@ -46,7 +46,7 @@ TranslateApp 由三个可执行文件组成：
 | Spectacle | KDE 框选截图 | `spectacle` |
 | xdg-desktop-portal | 全局快捷键 / 非 KDE 截图 | `xdg-desktop-portal`、`xdg-desktop-portal-kde` |
 | speech-dispatcher / espeak-ng | 朗读 | `speech-dispatcher`、`espeak-ng` |
-| 终端模拟器 | TUI | `konsole` 或其他终端 |
+| 终端模拟器 | TUI | 系统默认终端（`x-terminal-emulator`，如 kitty、konsole） |
 
 Debian / Ubuntu 安装：
 
@@ -75,12 +75,12 @@ Fedora / Arch 请安装对应的 `-devel` / 开发包。
 
 ### 安装
 
-发布包不提交到仓库，从 GitHub Releases 下载对应文件。当前版本为 `0.4.0`。
+发布包不提交到仓库，从 GitHub Releases 下载对应文件。当前版本为 `0.5.0`。
 
 #### Debian / Ubuntu（.deb）
 
 ```bash
-sudo apt install ./translateapp_0.4.0_amd64.deb
+sudo apt install ./translateapp_0.5.0_amd64.deb
 ```
 
 安装内容：
@@ -93,7 +93,7 @@ sudo apt install ./translateapp_0.4.0_amd64.deb
 #### Fedora / RHEL（.rpm）
 
 ```bash
-sudo dnf install ./translateapp-0.4.0-1.x86_64.rpm
+sudo dnf install ./translateapp-0.5.0-1.x86_64.rpm
 ```
 
 rpm 在 Debian 上构建，未在 Fedora/RHEL 实机安装验证。如果依赖包名不一致，需要先按发行版仓库安装对应依赖。
@@ -101,19 +101,19 @@ rpm 在 Debian 上构建，未在 Fedora/RHEL 实机安装验证。如果依赖�
 #### AppImage
 
 ```bash
-chmod +x translateapp-0.4.0-x86_64.AppImage
-./translateapp-0.4.0-x86_64.AppImage
+chmod +x translateapp-0.5.0-x86_64.AppImage
+./translateapp-0.5.0-x86_64.AppImage
 ```
 
 AppImage 不安装文件，也不安装开机自启动。它仍需要系统提供 `curl`、`wl-clipboard`、`wtype`、`tesseract`、`spectacle` 等运行时依赖。系统没有 FUSE 时可以使用：
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.4.0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.5.0-x86_64.AppImage
 ```
 
 #### Arch Linux（PKGBUILD）
 
-把 `translateapp-0.4.0.tar.gz` 和 `PKGBUILD` 放在同一目录，把 `sha256sums` 中的 `SKIP` 换成 tarball 的真实 SHA256，然后：
+把 `translateapp-0.5.0.tar.gz` 和 `PKGBUILD` 放在同一目录，把 `sha256sums` 中的 `SKIP` 换成 tarball 的真实 SHA256，然后：
 
 ```bash
 makepkg -si
@@ -124,8 +124,8 @@ PKGBUILD 未在 Arch 环境中构建验证。
 #### 从源码 / 手动安装
 
 ```bash
-tar -xzf translateapp-0.4.0.tar.gz
-cd translateapp-0.4.0
+tar -xzf translateapp-0.5.0.tar.gz
+cd translateapp-0.5.0
 cargo build --release
 
 sudo install -m755 target/release/translateapp       /usr/local/bin/
@@ -183,6 +183,7 @@ translateapp tui --settings
 ```
 
 - 桌面菜单里的 `TranslateApp` 入口执行的是 `translateapp tui`，需要终端窗口。
+- TUI 在系统默认终端中启动：优先 `$TERMINAL` 环境变量，其次 `x-terminal-emulator`（Debian/Ubuntu 通过 update-alternatives 设置的默认终端，如 kitty），再回退到常见终端。
 
 #### 3. 使用快捷键
 
@@ -319,7 +320,7 @@ launch_mode = "window"
 - `behavior.auto_selection`：选区变化自动弹出翻译（默认关闭）。
 - `behavior.auto_input_selection`：用“输入翻译”打开 TUI 时自动填入最近一次选区（默认关闭）。
 - `ui.language`：`auto`、`zh-CN`、`zh-TW`、`en`、`ja`、`ko`、`de`、`fr`、`es`、`ru`、`pt`。
-- `theme.accent` / `theme.background`：主题色和背景色，6 位十六进制颜色，可带 `#`，例如 `1f1f1f`、`#119916`。
+- `theme.accent` / `theme.background`：划词弹窗的主题色和背景色，6 位十六进制颜色，可带 `#`，例如 `1f1f1f`、`#119916`。终端界面（TUI）不使用这些颜色，完全跟随终端自身配色。
 - `tui.launch_mode`：`window` 每次新开终端；`resident` 复用常驻 TUI 窗口。
 
 其他服务示例：
@@ -427,10 +428,10 @@ chmod 600 ~/.config/translateapp/config.toml
 | `Ctrl+D` | 收藏/取消收藏 |
 | `Ctrl+F` | 清空当前要翻译的内容 |
 | `F2` | 打开/关闭设置页 |
-| `Ctrl+Q` / `Ctrl+C` | 退出 |
+| `Esc` / `Ctrl+Q` / `Ctrl+C` | 退出 |
 | `PageUp` / `PageDown` | 滚动译文 |
 
-设置页：`↑`/`↓` 或 `k`/`j` 选择，`←`/`→` 调整，`Enter`/`Space` 确认，`r` 刷新，`Esc` 返回。主题色/背景色按 `Enter` 后直接输入 6 位十六进制颜色（如 `1f1f1f`），再按 `Enter` 应用。
+设置页：`↑`/`↓` 或 `k`/`j` 选择，`←`/`→` 调整，`Enter`/`Space` 确认，`r` 刷新，`Esc` 返回。
 
 #### 弹窗
 
@@ -517,7 +518,7 @@ TranslateApp consists of three executables:
 - `translateapp-tui` — terminal UI built with ratatui.
 - `translateapp-popup` — Slint selection popup, started on demand and kept alive for 45 seconds after closing.
 
-Version `0.4.0` has only been tested on **Debian 13 + KDE Plasma 6 Wayland**. **X11 is not supported.**
+Version `0.5.0` has only been tested on **Debian 13 + KDE Plasma 6 Wayland**. **X11 is not supported.**
 
 Project: <https://github.com/barberloiter/translateapp>
 
@@ -529,7 +530,7 @@ Project: <https://github.com/barberloiter/translateapp>
 - Screenshot translation with Spectacle on KDE or the portal on other Wayland desktops; when the model supports image input it translates the image directly, otherwise Tesseract OCR is used.
 - Providers: OpenAI-compatible APIs (OpenAI, Ollama, vLLM, …), DeepL and LibreTranslate.
 - Local dictionaries: declare dictionary files and their language directions in the config; word lookups use the dictionary first and fall back to the translation API when the word is missing.
-- Theme colors: customizable accent and background colors as 6-digit hex such as `1f1f1f` or `#119916`.
+- UI colors: the terminal UI fully follows your system default terminal's colors (no custom skin); the selection popup still supports customizable accent/background colors via `[theme]` (6-digit hex such as `1f1f1f` or `#119916`).
 - Automatic selection translation (off by default) with debounce and duplicate suppression.
 - Favorites, text-to-speech and 10 UI languages.
 
@@ -546,7 +547,7 @@ Project: <https://github.com/barberloiter/translateapp>
 | Spectacle | KDE region capture | `spectacle` |
 | xdg-desktop-portal | Global hotkeys / portal screenshot | `xdg-desktop-portal`, `xdg-desktop-portal-kde` |
 | speech-dispatcher / espeak-ng | Text-to-speech | `speech-dispatcher`, `espeak-ng` |
-| Terminal emulator | TUI | `konsole` or another terminal |
+| Terminal emulator | TUI | System default terminal (`x-terminal-emulator`, e.g. kitty, konsole) |
 
 Debian / Ubuntu:
 
@@ -575,12 +576,12 @@ On Fedora and Arch, install the corresponding `-devel` packages.
 
 ### Installation
 
-Packages are not committed to the repository; download them from GitHub Releases. The current version is `0.4.0`.
+Packages are not committed to the repository; download them from GitHub Releases. The current version is `0.5.0`.
 
 #### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./translateapp_0.4.0_amd64.deb
+sudo apt install ./translateapp_0.5.0_amd64.deb
 ```
 
 The package installs:
@@ -593,7 +594,7 @@ The package installs:
 #### Fedora / RHEL (.rpm)
 
 ```bash
-sudo dnf install ./translateapp-0.4.0-1.x86_64.rpm
+sudo dnf install ./translateapp-0.5.0-1.x86_64.rpm
 ```
 
 The rpm was built on Debian and has not been installed on Fedora/RHEL. Install any missing dependencies from the distribution repositories first.
@@ -601,19 +602,19 @@ The rpm was built on Debian and has not been installed on Fedora/RHEL. Install a
 #### AppImage
 
 ```bash
-chmod +x translateapp-0.4.0-x86_64.AppImage
-./translateapp-0.4.0-x86_64.AppImage
+chmod +x translateapp-0.5.0-x86_64.AppImage
+./translateapp-0.5.0-x86_64.AppImage
 ```
 
 The AppImage does not install files or an autostart entry. It still needs system-provided `curl`, `wl-clipboard`, `wtype`, `tesseract`, `spectacle`, etc. Without FUSE:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.4.0-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./translateapp-0.5.0-x86_64.AppImage
 ```
 
 #### Arch Linux (PKGBUILD)
 
-Put `translateapp-0.4.0.tar.gz` and `PKGBUILD` in the same directory, replace `SKIP` in `sha256sums` with the real SHA256, then:
+Put `translateapp-0.5.0.tar.gz` and `PKGBUILD` in the same directory, replace `SKIP` in `sha256sums` with the real SHA256, then:
 
 ```bash
 makepkg -si
@@ -624,8 +625,8 @@ The PKGBUILD has not been built in an Arch environment.
 #### From source / manual installation
 
 ```bash
-tar -xzf translateapp-0.4.0.tar.gz
-cd translateapp-0.4.0
+tar -xzf translateapp-0.5.0.tar.gz
+cd translateapp-0.5.0
 cargo build --release
 
 sudo install -m755 target/release/translateapp       /usr/local/bin/
@@ -683,6 +684,7 @@ translateapp tui --settings
 ```
 
 - The desktop entry `TranslateApp` runs `translateapp tui` and needs a terminal.
+- The TUI launches in the system default terminal: the `$TERMINAL` environment variable first, then `x-terminal-emulator` (the update-alternatives default on Debian/Ubuntu, e.g. kitty), then common terminals as a fallback.
 
 #### 3. Use the hotkeys
 
@@ -819,7 +821,7 @@ Fields:
 - `behavior.auto_selection`: translate selection changes automatically (default off).
 - `behavior.auto_input_selection`: fill the latest selection when opening the input TUI (default off).
 - `ui.language`: `auto`, `zh-CN`, `zh-TW`, `en`, `ja`, `ko`, `de`, `fr`, `es`, `ru`, `pt`.
-- `theme.accent` / `theme.background`: accent and background colors as 6-digit hex, with or without `#`, e.g. `1f1f1f`, `#119916`.
+- `theme.accent` / `theme.background`: accent and background colors of the selection popup, as 6-digit hex with or without `#`, e.g. `1f1f1f`, `#119916`. The terminal UI ignores these and follows the terminal's own colors.
 - `tui.launch_mode`: `window` opens a new terminal each time; `resident` reuses one TUI window.
 
 Provider examples:
@@ -928,10 +930,10 @@ The effective keys are determined by KDE. If a preferred key is already taken, K
 | `Ctrl+D` | Add/remove favorite |
 | `Ctrl+F` | Clear the input |
 | `F2` | Toggle settings |
-| `Ctrl+Q` / `Ctrl+C` | Quit |
+| `Esc` / `Ctrl+Q` / `Ctrl+C` | Quit |
 | `PageUp` / `PageDown` | Scroll the result |
 
-Settings: `↑`/`↓` or `k`/`j` to select, `←`/`→` to adjust, `Enter`/`Space` to confirm, `r` to refresh, `Esc` to go back. For accent/background colors, press `Enter`, type a 6-digit hex color (e.g. `1f1f1f`), then press `Enter` again to apply.
+Settings: `↑`/`↓` or `k`/`j` to select, `←`/`→` to adjust, `Enter`/`Space` to confirm, `r` to refresh, `Esc` to go back.
 
 #### Popup
 

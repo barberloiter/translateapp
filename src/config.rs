@@ -84,6 +84,10 @@ pub struct Behavior {
     /// 用“输入翻译”拉起界面时，是否自动填入最近一次选区。
     #[serde(default)]
     pub auto_input_selection: bool,
+    /// 朗读时优先使用的语言代码（如 "en"）。设置后：若源语言与之匹配则朗读原文，
+    /// 否则朗读译文。留空（默认）时始终朗读译文。源语言为 "auto" 时无法匹配，回退译文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speak_lang: Option<String>,
 }
 
 /// 主题配色，保存用户输入的 6 位十六进制颜色（可带 #）。
@@ -621,5 +625,38 @@ font_size = 13.5
         // 往返解析保持一致。
         let parsed: Config = toml::from_str(&text).unwrap();
         assert_eq!(parsed.window.tui_width, Some(800));
+    }
+
+    #[test]
+    fn behavior_speak_lang_parses_and_defaults() {
+        let config: Config = toml::from_str(
+            r#"
+[behavior]
+speak_lang = "en"
+auto_speak = true
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.behavior.speak_lang.as_deref(), Some("en"));
+        assert!(config.behavior.auto_speak);
+
+        // 旧配置没有 speak_lang：为 None，始终朗读译文。
+        let config: Config = toml::from_str("[behavior]\nauto_speak = true\n").unwrap();
+        assert_eq!(config.behavior.speak_lang, None);
+    }
+
+    #[test]
+    fn speak_lang_round_trip_through_toml() {
+        let mut config = Config::default();
+        config.behavior.speak_lang = Some("en".into());
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("speak_lang = \"en\""));
+        // 往返解析保持一致。
+        let parsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.behavior.speak_lang.as_deref(), Some("en"));
+
+        // 未设置（默认）时不写入 speak_lang 键。
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(!text.contains("speak_lang"));
     }
 }

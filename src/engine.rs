@@ -314,21 +314,41 @@ async fn handle_query(query: ipc::Query, popup: &Arc<Host>, shared: &Arc<Shared>
         })),
 
         Query::Speak { text, lang } => {
-            let text = match text.filter(|value| !value.trim().is_empty()) {
-                Some(value) => value,
+            // 显式文本优先；未提供文本时按 [behavior] speak_lang 选择原文或译文。
+            let (text, lang) = match text.filter(|value| !value.trim().is_empty()) {
+                Some(value) => {
+                    let lang = lang.unwrap_or_else(|| {
+                        config::load()
+                            .map(|config| config.target_lang)
+                            .unwrap_or_else(|_| "en".into())
+                    });
+                    (value, lang)
+                }
                 None => {
-                    let cached = get(&shared.last_result);
-                    if cached.is_empty() || shared.last_error.load(Ordering::Relaxed) {
+                    if shared.last_error.load(Ordering::Relaxed) {
                         return Err(t!("status.no_result_speak").to_string());
                     }
-                    cached
+                    let source = get(&shared.last_source);
+                    let source_lang = get(&shared.last_source_lang);
+                    let result = get(&shared.last_result);
+                    let result_lang = get(&shared.last_target_lang);
+                    let speak_lang = config::load()
+                        .ok()
+                        .and_then(|config| config.behavior.speak_lang);
+                    let (picked_text, picked_lang) = pick_speak_target(
+                        &source,
+                        &source_lang,
+                        &result,
+                        &result_lang,
+                        speak_lang.as_deref(),
+                    );
+                    if picked_text.is_empty() {
+                        return Err(t!("status.no_result_speak").to_string());
+                    }
+                    // 显式指定的语言仍然优先，否则用所选内容自身的语言。
+                    (picked_text, lang.unwrap_or(picked_lang))
                 }
             };
-            let lang = lang.unwrap_or_else(|| {
-                config::load()
-                    .map(|config| config.target_lang)
-                    .unwrap_or_else(|_| "en".into())
-            });
             tokio::spawn(async move {
                 let _ = tts::speak(&text, &lang).await;
             });
@@ -630,8 +650,13 @@ async fn ocr_flow(popup: &Arc<Host>, shared: &Arc<Shared>) {
                     &t!("status.done_with", provider = output.provider.as_str()),
                 );
                 if shared.auto_speak.load(Ordering::Relaxed) {
-                    let text = output.text;
-                    let lang = config.target_lang;
+                    let (text, lang) = pick_speak_target(
+                        &source,
+                        &config.source_lang,
+                        &output.text,
+                        &config.target_lang,
+                        config.behavior.speak_lang.as_deref(),
+                    );
                     tokio::spawn(async move {
                         let _ = tts::speak(&text, &lang).await;
                     });
@@ -705,8 +730,13 @@ async fn translate_to_popup(text: String, popup: &Arc<Host>, shared: &Arc<Shared
             );
 
             if shared.auto_speak.load(Ordering::Relaxed) {
-                let text = output.text;
-                let lang = config.target_lang;
+                let (text, lang) = pick_speak_target(
+                    &text,
+                    &config.source_lang,
+                    &output.text,
+                    &config.target_lang,
+                    config.behavior.speak_lang.as_deref(),
+                );
                 tokio::spawn(async move {
                     let _ = tts::speak(&text, &lang).await;
                 });
@@ -720,13 +750,64 @@ async fn translate_to_popup(text: String, popup: &Arc<Host>, shared: &Arc<Shared
     }
 }
 
+/// 语言代码匹配：忽略大小写与地区后缀（"en" 匹配 "en-US"）；"auto" 不匹配任何具体语言。
+fn lang_matches(a: &str, b: &str) -> bool {
+    let a = a.trim().to_lowercase();
+    let b = b.trim().to_lowercase();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == "auto" || b == "auto" {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    let a_primary = a.split(['-', '_']).next().unwrap_or(&a);
+    let b_primary = b.split(['-', '_']).next().unwrap_or(&b);
+    a_primary == b_primary
+}
+
+/// 按 [behavior] speak_lang 选择朗读内容：源语言匹配 speak_lang 且原文非空时读原文，
+/// 否则读译文（译文语言）。speak_lang 未设置时始终读译文。
+///
+/// 已知限制：source_lang 为 "auto" 时应用不知道探测出的语言，"auto" 永远不会
+/// 匹配具体的 speak_lang，因此总是回退朗读译文。
+fn pick_speak_target(
+    source: &str,
+    source_lang: &str,
+    result: &str,
+    result_lang: &str,
+    speak_lang: Option<&str>,
+) -> (String, String) {
+    let speak_lang = speak_lang.map(str::trim).filter(|s| !s.is_empty());
+    match speak_lang {
+        Some(sl) if lang_matches(source_lang, sl) && !source.trim().is_empty() => {
+            (source.to_string(), source_lang.to_string())
+        }
+        _ => (result.to_string(), result_lang.to_string()),
+    }
+}
+
 async fn speak_last(popup: &Arc<Host>, shared: &Arc<Shared>) {
-    let text = get(&shared.last_result);
+    let source = get(&shared.last_source);
+    let source_lang = get(&shared.last_source_lang);
+    let result = get(&shared.last_result);
+    let result_lang = get(&shared.last_target_lang);
+    let speak_lang = config::load()
+        .ok()
+        .and_then(|config| config.behavior.speak_lang);
+    let (text, lang) = pick_speak_target(
+        &source,
+        &source_lang,
+        &result,
+        &result_lang,
+        speak_lang.as_deref(),
+    );
     if text.is_empty() || shared.last_error.load(Ordering::Relaxed) {
         popup_status(popup, &t!("status.no_result_speak"));
         return;
     }
-    let lang = get(&shared.last_target_lang);
     tokio::spawn(async move {
         let _ = tts::speak(&text, &lang).await;
     });
@@ -1070,5 +1151,58 @@ mod popup_size_tests {
         let (phonetic2, rest2) = split_phonetic("Hello world");
         assert!(phonetic2.is_empty());
         assert_eq!(rest2, "Hello world");
+    }
+}
+
+#[cfg(test)]
+mod speak_target_tests {
+    use super::*;
+
+    #[test]
+    fn lang_matches_ignores_case_and_region() {
+        assert!(lang_matches("en", "en-US"));
+        assert!(!lang_matches("en", "zh-CN"));
+        // "auto" 不匹配任何具体语言。
+        assert!(!lang_matches("auto", "en"));
+        assert!(lang_matches("EN", "en"));
+        assert!(lang_matches("zh", "zh-CN"));
+    }
+
+    #[test]
+    fn pick_speak_target_reads_source_when_lang_matches() {
+        // 源语言匹配 speak_lang → 朗读原文。
+        assert_eq!(
+            pick_speak_target("hello", "en", "你好", "zh-CN", Some("en")),
+            ("hello".to_string(), "en".to_string())
+        );
+    }
+
+    #[test]
+    fn pick_speak_target_falls_back_to_translation() {
+        // 源语言不匹配 → 朗读译文。
+        assert_eq!(
+            pick_speak_target("你好", "zh-CN", "hello", "en", Some("en")),
+            ("hello".to_string(), "en".to_string())
+        );
+        // 两者都不匹配 → 仍朗读译文（回退）。
+        assert_eq!(
+            pick_speak_target("你好", "zh-CN", "こんにちは", "ja", Some("en")),
+            ("こんにちは".to_string(), "ja".to_string())
+        );
+        // source_lang 为 "auto"：无法匹配，回退译文。
+        assert_eq!(
+            pick_speak_target("hello", "auto", "你好", "zh-CN", Some("en")),
+            ("你好".to_string(), "zh-CN".to_string())
+        );
+        // speak_lang 未设置 → 始终朗读译文。
+        assert_eq!(
+            pick_speak_target("hello", "en", "你好", "zh-CN", None),
+            ("你好".to_string(), "zh-CN".to_string())
+        );
+        // 原文为空 → 朗读译文。
+        assert_eq!(
+            pick_speak_target("", "en", "你好", "zh-CN", Some("en")),
+            ("你好".to_string(), "zh-CN".to_string())
+        );
     }
 }

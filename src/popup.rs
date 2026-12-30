@@ -79,6 +79,8 @@ pub fn run() -> Result<()> {
     popup.on_copy_requested(|| send_action("copy"));
     popup.on_speak_requested(|| send_action("speak"));
     popup.on_favorite_requested(|| send_action("favorite"));
+    // 语言互转：daemon 会交换语言并重译，弹窗原地刷新，无需关闭。
+    popup.on_swap_requested(|| send_action("swap"));
     {
         let weak = weak.clone();
         let state = state.clone();

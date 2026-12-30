@@ -71,6 +71,7 @@ export component TranslatePopup inherits Window {
     callback replace-requested();
     callback speak-requested();
     callback favorite-requested();
+    callback swap-requested();
     callback close-requested();
     // 窗口失去焦点（单击其他窗口/页面）时触发。
     callback deactivated();
@@ -89,6 +90,31 @@ export component TranslatePopup inherits Window {
 
         focus_lost => {
             root.deactivated();
+        }
+
+        // 与主界面 (TUI) 一致的快捷键：Ctrl+R 朗读、Ctrl+S 语言互转、
+        // Ctrl+D 收藏、Ctrl+Y 复制。winit 在 Linux 下不会把 Ctrl+字母转成
+        // 控制字符，所以 event.text 就是字母本身（大小写都兼容）。
+        key-pressed(event) => {
+            if (event.modifiers.control) {
+                if (event.text == "r" || event.text == "R") {
+                    root.speak-requested();
+                    return accept;
+                }
+                if (event.text == "s" || event.text == "S") {
+                    root.swap-requested();
+                    return accept;
+                }
+                if (event.text == "d" || event.text == "D") {
+                    root.favorite-requested();
+                    return accept;
+                }
+                if (event.text == "y" || event.text == "Y") {
+                    root.copy-requested();
+                    return accept;
+                }
+            }
+            return reject;
         }
 
         card := Rectangle {

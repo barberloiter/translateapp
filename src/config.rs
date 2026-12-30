@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use rust_i18n::t;
@@ -294,9 +296,31 @@ pub fn ensure() -> Result<PathBuf> {
     Ok(path)
 }
 
-pub fn load() -> Result<Config> {
-    let path = ensure()?;
-    let text = std::fs::read_to_string(&path)
+/// 最近一次加载/保存的配置快照。用 (mtime, size) 判断文件是否变化，
+/// 命中时跳过 ensure/读取/解析，减少热路径上的系统调用与 TOML 解析。
+struct CachedConfig {
+    config: Config,
+    modified: Option<SystemTime>,
+    size: u64,
+}
+
+static CONFIG_CACHE: LazyLock<Mutex<Option<CachedConfig>>> = LazyLock::new(|| Mutex::new(None));
+
+fn lock_cache() -> std::sync::MutexGuard<'static, Option<CachedConfig>> {
+    CONFIG_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn store_cache(config: &Config, modified: Option<SystemTime>, size: u64) {
+    *lock_cache() = Some(CachedConfig {
+        config: config.clone(),
+        modified,
+        size,
+    });
+}
+
+/// 读取并解析配置文件；顺手清理旧版本遗留的 [appearance] 段。
+fn read_and_parse(path: &Path) -> Result<Config> {
+    let text = std::fs::read_to_string(path)
         .with_context(|| format!("读取配置失败: {}", path.display()))?;
     let config: Config = toml::from_str(&text)
         .with_context(|| format!("解析配置失败: {}", path.display()))?;
@@ -309,10 +333,46 @@ pub fn load() -> Result<Config> {
     Ok(config)
 }
 
+pub fn load() -> Result<Config> {
+    let path = config_path();
+
+    // 文件存在时先用 (mtime, size) 探测缓存；命中即返回，跳过 ensure/读取/解析。
+    // 外部（如设置界面）改动配置后 mtime 会变，这里自然失效并重新读取。
+    if let Ok(meta) = std::fs::metadata(&path) {
+        let modified = meta.modified().ok();
+        let size = meta.len();
+        if let Some(cached) = lock_cache().as_ref() {
+            if cached.modified == modified && cached.size == size {
+                return Ok(cached.config.clone());
+            }
+        }
+        let config = read_and_parse(&path)?;
+        // read_and_parse 可能触发了 [appearance] 清理并重写文件，重新取一次 mtime/size。
+        let (modified, size) = std::fs::metadata(&path)
+            .map(|m| (m.modified().ok(), m.len()))
+            .unwrap_or((modified, size));
+        store_cache(&config, modified, size);
+        return Ok(config);
+    }
+
+    // 文件不存在（首次运行或被删除）：ensure 生成默认配置后再读取。
+    let path = ensure()?;
+    let config = read_and_parse(&path)?;
+    if let Ok(meta) = std::fs::metadata(&path) {
+        store_cache(&config, meta.modified().ok(), meta.len());
+    }
+    Ok(config)
+}
+
 pub fn save(config: &Config) -> Result<()> {
     let path = ensure()?;
     let text = toml::to_string_pretty(config).context("序列化配置失败")?;
-    write_private(&path, &text)
+    write_private(&path, &text)?;
+    // 写入后同步缓存，避免紧接着的 load 再读一遍盘。
+    if let Ok(meta) = std::fs::metadata(&path) {
+        store_cache(config, meta.modified().ok(), meta.len());
+    }
+    Ok(())
 }
 
 /// 配置可能包含 API key；写入临时文件后原子替换，并强制 0600。

@@ -390,6 +390,8 @@ apple pie	苹果派；苹果饼
 
 同一词条的多条释义会合并显示；词条不区分大小写，查询时会自动去掉末尾标点。词典文件修改后下次查询自动重新加载。
 
+反向查询（如词典为英→汉、当前为汉→英）按单个义项匹配：释义开头的音标、词性标记（如 `n.`、`vt.`）和方括号标签（如 `[医]`、`【圣经】`）会被自动去掉，多个义项（以 `；`、`，`、`、` 或 `, ` 分隔）可分别检索。因此 ECDICT 这类带音标和词性的词典无需额外处理即可双向使用。
+
 推荐词典：[ECDICT](https://github.com/skywind3000/ECDICT)（MIT 协议，约 77 万英汉词条，含音标）。它提供的是 `ecdict.csv` 格式，用仓库自带脚本转换后即可按上面的方式配置：
 
 ```bash
@@ -891,6 +893,8 @@ apple pie	苹果派；苹果饼
 ```
 
 Multiple definitions of the same entry are merged; entries are case-insensitive and trailing punctuation is stripped from lookups. Modified dictionary files are reloaded automatically on the next lookup.
+
+Reverse lookups (e.g. dictionary is en→zh while translating zh→en) match individual senses: leading phonetics, part-of-speech markers (`n.`, `vt.`) and bracketed tags (`[医]`, `【圣经】`) are stripped, and multiple senses separated by `；`, `，`, `、` or `, ` are indexed separately. Dictionaries like ECDICT that include phonetics and POS markers therefore work in both directions without extra processing.
 
 Recommended dictionary: [ECDICT](https://github.com/skywind3000/ECDICT) (MIT license, ~770k English–Chinese entries with phonetics). It ships as `ecdict.csv`; convert it with the bundled script and configure it as shown above:
 

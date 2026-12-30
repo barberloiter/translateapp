@@ -12,6 +12,11 @@
 //! ```
 //!
 //! 以 `#` 开头的行是注释，空行会被跳过；同一词条的多条释义会合并显示。
+//!
+//! 一本词典双向可用：反向查询（如词典为英→汉、当前为汉→英）按单个义项
+//! 匹配，自动去掉释义开头的音标、词性标记（`n.`、`vt.` 等）和方括号标签
+//! （`[医]`、`【圣经】` 等），并按常见分隔符（`；`、`，`、`、`、`;`、`, `）
+//! 把多个义项拆开，因此 `word<TAB>/音标/ n. 苹果, 家伙` 也能用"苹果"查到。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -142,13 +147,86 @@ fn parse_lines(text: &str) -> (HashMap<String, Vec<String>>, HashMap<String, Vec
         if !entries.iter().any(|item| item == definition) {
             entries.push(definition.to_string());
         }
-        let words = reverse.entry(definition.to_lowercase()).or_default();
-        // 同一单词的大小写变体只保留第一条。
-        if !words.iter().any(|item| item.eq_ignore_ascii_case(word)) {
-            words.push(word.to_string());
+        // 反向索引按单个义项建键：去掉音标/词性/标签前缀并拆分多个义项，
+        // 这样"苹果"能命中 `apple<TAB>/ˈæpl/ n. 苹果, 家伙` 这类释义。
+        for meaning in split_meanings(definition) {
+            let words = reverse.entry(meaning.to_lowercase()).or_default();
+            // 同一单词的大小写变体只保留第一条。
+            if !words.iter().any(|item| item.eq_ignore_ascii_case(word)) {
+                words.push(word.to_string());
+            }
         }
     }
     (forward, reverse)
+}
+
+/// 去掉释义开头的音标 `/.../`、方括号标签 `[医]`、`【圣经】` 和词性标记
+/// （`n.`、`vt.`、`abbr.` 等字母加点），可叠加出现，循环剥离。
+fn strip_markers(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    loop {
+        let before = rest.len();
+        // 音标：/.../
+        if let Some(after) = rest.strip_prefix('/') {
+            if let Some(end) = after.find('/') {
+                rest = after[end + 1..].trim_start();
+            }
+        }
+        // 方括号标签：[医]、[网络]、[C] 等。
+        if let Some(after) = rest.strip_prefix('[') {
+            if let Some(end) = after.find(']') {
+                rest = after[end + 1..].trim_start();
+            }
+        }
+        // 书名号标签：【圣经】等。
+        if let Some(after) = rest.strip_prefix('【') {
+            if let Some(end) = after.find('】') {
+                rest = after[end + '】'.len_utf8()..].trim_start();
+            }
+        }
+        // 词性标记：字母 + 点（n.、vt.、abbr.、U.S. 等）。
+        if let Some(dot) = rest.find('.') {
+            let head = &rest[..dot];
+            if !head.is_empty() && head.chars().all(|c| c.is_ascii_alphabetic()) {
+                rest = rest[dot + 1..].trim_start();
+            }
+        }
+        if rest.len() == before {
+            break;
+        }
+    }
+    rest
+}
+
+/// 把一条释义拆成可独立检索的义项：按 `；`、`，`、`、`、`;` 以及
+/// "逗号+空格"（ECDICT 义项间的常见分隔）切分；不带空格的逗号
+/// （如"使(马,鹰等)戴头罩"）不拆。
+fn split_meanings(definition: &str) -> Vec<&str> {
+    let text = strip_markers(definition);
+    let mut meanings = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        let is_sep = match ch {
+            '；' | '，' | '、' | ';' => true,
+            // 半角逗号后跟空格才算义项分隔。
+            ',' => chars.peek().is_some_and(|(_, next)| *next == ' '),
+            _ => false,
+        };
+        if is_sep {
+            push_meaning(&mut meanings, text, start, idx);
+            start = idx + ch.len_utf8();
+        }
+    }
+    push_meaning(&mut meanings, text, start, text.len());
+    meanings
+}
+
+fn push_meaning<'a>(out: &mut Vec<&'a str>, text: &'a str, start: usize, end: usize) {
+    let fragment = text[start..end].trim();
+    if !fragment.is_empty() {
+        out.push(fragment);
+    }
 }
 
 /// 依次尝试 tab、冒号（半角/全角）、等号、空白分隔。
@@ -265,6 +343,31 @@ mod tests {
         assert_eq!(reverse["苹果派"], vec!["apple pie"]);
         // 没有释义的行会被跳过。
         assert!(!forward.contains_key("lonely"));
+    }
+
+    #[test]
+    fn splits_ecdict_style_definitions_for_reverse_lookup() {
+        let (_, reverse) = parse_lines(
+            "apple\t/'æpl/ n. 苹果, 家伙\n\
+             apple\t[医] 苹果\n\
+             good\t/gud/ a. 好的, 优良的\n\
+             hood\t/hʊd/ n. 罩；风帽；（布质）面罩\n\
+             5-hydroxytryptamine\t[医]血清素，血清紧张素\n\
+             cover\t/v/ vt. 覆盖；使(马,鹰等)戴头罩\n",
+        );
+        // 音标、词性、方括号标签被去掉，单个义项可检索。
+        assert_eq!(reverse["苹果"], vec!["apple"]);
+        assert_eq!(reverse["家伙"], vec!["apple"]);
+        assert_eq!(reverse["好的"], vec!["good"]);
+        assert_eq!(reverse["优良的"], vec!["good"]);
+        assert_eq!(reverse["罩"], vec!["hood"]);
+        assert_eq!(reverse["风帽"], vec!["hood"]);
+        assert_eq!(reverse["血清素"], vec!["5-hydroxytryptamine"]);
+        assert_eq!(reverse["血清紧张素"], vec!["5-hydroxytryptamine"]);
+        // 不带空格的半角逗号不拆，整体作为一个义项。
+        assert!(reverse.contains_key("使(马,鹰等)戴头罩"));
+        // 整条释义（含音标/词性）不再作为反向键。
+        assert!(!reverse.contains_key("/'æpl/ n. 苹果, 家伙"));
     }
 
     #[test]

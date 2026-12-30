@@ -9,6 +9,8 @@ rust_i18n::i18n!("locales", fallback = "en");
 mod config;
 #[path = "../i18n.rs"]
 mod i18n;
+#[path = "../niri_window.rs"]
+mod niri_window;
 #[path = "../lang.rs"]
 mod lang;
 #[path = "../socket.rs"]

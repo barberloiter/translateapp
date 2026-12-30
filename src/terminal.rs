@@ -162,10 +162,32 @@ fn detect() -> Option<Terminal> {
     None
 }
 
+/// kitty 专属：`-o font_size=N` 只对本次新开的窗口生效，其他终端窗口完全
+/// 不受影响（天然满足“不影响正常终端”）。严格校验：kitty 收到非法
+/// font_size（如 0、负数、非数字）会拒绝启动，用户看到的就是终端闪退，
+/// 所以非正有限数值一律当作未配置。其他终端语法差异大，暂不支持。
+fn kitty_font_arg(program: &str, font_size: Option<f64>) -> Option<String> {
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())?;
+    if name != "kitty" {
+        return None;
+    }
+    let size = font_size?;
+    if !size.is_finite() || size <= 0.0 {
+        return None;
+    }
+    // kitty 支持小数（11.5）；Display 对整数值输出 "13" 而非 "13.0"。
+    Some(format!("{size}"))
+}
+
 impl Terminal {
-    fn build(&self, app: &Path, args: &[String]) -> Command {
+    fn build(&self, app: &Path, args: &[String], font_size: Option<f64>) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.prefix);
+        if let Some(size) = kitty_font_arg(&self.program, font_size) {
+            command.arg("-o").arg(format!("font_size={size}"));
+        }
         match title_style(&self.program) {
             TitleStyle::KonsoleProfile => {
                 command.arg("-p").arg(format!("tabtitle={TUI_TITLE}"));
@@ -247,8 +269,14 @@ pub fn tui_window_pid() -> Option<u32> {
     fields.next()?.parse().ok()
 }
 
-fn spawn(terminal: &Terminal, app: &Path, args: &[String], resident: bool) -> Result<Child> {
-    let mut command = terminal.build(app, args);
+fn spawn(
+    terminal: &Terminal,
+    app: &Path,
+    args: &[String],
+    resident: bool,
+    font_size: Option<f64>,
+) -> Result<Child> {
+    let mut command = terminal.build(app, args, font_size);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -264,10 +292,15 @@ fn spawn(terminal: &Terminal, app: &Path, args: &[String], resident: bool) -> Re
 pub fn launch(mode: LaunchMode, args: &[String], resident: &Mutex<Option<Child>>) -> Result<()> {
     let terminal = detect().context("未找到可用的终端模拟器（可设置 $TERMINAL）")?;
     let app = tui_binary();
+    // 字体大小只对新开的终端窗口生效（kitty -o），来自 [window] 配置；
+    // 未设置或非法时为 None，终端用自身默认字体。
+    let font_size = crate::config::load()
+        .ok()
+        .and_then(|config| config.window.valid_font_size());
 
     match mode {
         LaunchMode::Window => {
-            let mut child = spawn(&terminal, &app, args, false)?;
+            let mut child = spawn(&terminal, &app, args, false, font_size)?;
             // 常驻进程不等待窗口终端退出；起一个轻量线程回收子进程，避免僵尸进程堆积。
             let _ = std::thread::Builder::new()
                 .name("tui-window-reaper".into())
@@ -301,7 +334,7 @@ pub fn launch(mode: LaunchMode, args: &[String], resident: &Mutex<Option<Child>>
                 }
             }
 
-            let child = spawn(&terminal, &app, args, true)?;
+            let child = spawn(&terminal, &app, args, true, font_size)?;
             let pid = Some(child.id());
             *guard = Some(child);
             drop(guard);
@@ -309,4 +342,32 @@ pub fn launch(mode: LaunchMode, args: &[String], resident: &Mutex<Option<Child>>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kitty_font_arg_only_for_kitty() {
+        // 仅 kitty 支持 -o font_size；其他终端语法差异大，一律不下发。
+        assert_eq!(kitty_font_arg("kitty", Some(13.0)).as_deref(), Some("13"));
+        assert_eq!(
+            kitty_font_arg("/usr/bin/kitty", Some(11.5)).as_deref(),
+            Some("11.5")
+        );
+        assert_eq!(kitty_font_arg("konsole", Some(13.0)), None);
+        assert_eq!(kitty_font_arg("gnome-terminal", Some(13.0)), None);
+        assert_eq!(kitty_font_arg("wezterm", Some(13.0)), None);
+    }
+
+    #[test]
+    fn kitty_font_arg_rejects_invalid_values() {
+        // 非法值绝不下发：kitty 收到会拒绝启动（终端闪退）。
+        assert_eq!(kitty_font_arg("kitty", None), None);
+        assert_eq!(kitty_font_arg("kitty", Some(0.0)), None);
+        assert_eq!(kitty_font_arg("kitty", Some(-3.0)), None);
+        assert_eq!(kitty_font_arg("kitty", Some(f64::NAN)), None);
+        assert_eq!(kitty_font_arg("kitty", Some(f64::INFINITY)), None);
+    }
 }

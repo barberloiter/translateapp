@@ -1285,6 +1285,9 @@ pub fn run(settings: bool, with_selection: bool) -> Result<()> {
 
     let mut terminal = setup_terminal()?;
     mark_resident();
+    // niri 下把本窗口设为配置尺寸并移入浮动层（后台线程，不阻塞界面）。
+    // 非 niri 环境静默跳过。
+    crate::niri_window::apply_own_window();
     let result = app.run_loop(&mut terminal);
     let restored = restore_terminal(&mut terminal);
     unmark_resident();

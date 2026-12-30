@@ -218,6 +218,43 @@ impl Tui {
     }
 }
 
+/// 窗口几何与字体设置。全部可选，只影响 TranslateApp 自己的窗口
+/// （TUI 终端窗口 / 划词弹窗），不影响其他终端窗口。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Window {
+    /// TUI 窗口宽度（逻辑像素）。仅在 niri 下生效（程序启动 TUI 后
+    /// 通过 niri IPC 调整自己的窗口）；未设置时用内置默认值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tui_width: Option<u32>,
+    /// TUI 窗口高度（逻辑像素）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tui_height: Option<u32>,
+    /// kitty 字体大小（磅，可带小数）。仅对程序新开的 kitty 窗口生效
+    /// （`kitty -o font_size=N`），已有终端窗口与其他终端不受影响。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f64>,
+}
+
+impl Window {
+    /// TUI 窗口尺寸；未设置或非法（≤0）时返回 None（用内置默认值）。
+    pub fn tui_size(&self) -> Option<(u32, u32)> {
+        let width = self.tui_width?;
+        let height = self.tui_height?;
+        (width > 0 && height > 0).then_some((width, height))
+    }
+
+    /// 合法的 kitty 字体大小；未设置或非法（≤0 / 非有限值）时返回 None。
+    /// 非法值绝不下发给 kitty——kitty 收到非法 font_size 会拒绝启动。
+    pub fn valid_font_size(&self) -> Option<f64> {
+        let size = self.font_size?;
+        (size.is_finite() && size > 0.0).then_some(size)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tui_width.is_none() && self.tui_height.is_none() && self.font_size.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default = "default_target")]
@@ -243,6 +280,9 @@ pub struct Config {
     pub theme: Theme,
     #[serde(default)]
     pub tui: Tui,
+    /// 窗口几何与字体（可选；全空时不写入配置文件）。
+    #[serde(default, skip_serializing_if = "Window::is_empty")]
+    pub window: Window,
 }
 
 impl Default for Config {
@@ -267,6 +307,7 @@ impl Default for Config {
             ui: Ui::default(),
             theme: Theme::default(),
             tui: Tui::default(),
+            window: Window::default(),
         }
     }
 }
@@ -534,5 +575,51 @@ mod tests {
         active_provider_mut(&mut config).unwrap().vision = true;
         assert!(config.providers[1].vision);
         assert!(!config.providers[0].vision);
+    }
+
+    #[test]
+    fn window_section_parses_and_defaults() {
+        let config: Config = toml::from_str(
+            r#"
+[window]
+tui_width = 900
+tui_height = 600
+font_size = 13.5
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.window.tui_size(), Some((900, 600)));
+        assert_eq!(config.window.valid_font_size(), Some(13.5));
+        assert!(!config.window.is_empty());
+
+        // 旧配置没有 [window] 段：全部为 None，走内置默认值。
+        let default: Config = toml::from_str("").unwrap();
+        assert_eq!(default.window.tui_size(), None);
+        assert_eq!(default.window.valid_font_size(), None);
+        assert!(default.window.is_empty());
+    }
+
+    #[test]
+    fn window_invalid_values_are_ignored() {
+        // 0 是合法 u32 但语义上等于“未设置”；负数/非法字体在解析或校验层被拦下，
+        // 绝不会下发给 kitty（否则终端拒绝启动）。
+        let config: Config = toml::from_str("[window]\ntui_width = 0\ntui_height = 0\nfont_size = 0\n").unwrap();
+        assert_eq!(config.window.tui_size(), None);
+        assert_eq!(config.window.valid_font_size(), None);
+    }
+
+    #[test]
+    fn empty_window_section_is_not_serialized() {
+        let mut config = Config::default();
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("[window]"));
+
+        config.window.tui_width = Some(800);
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("[window]"));
+        assert!(text.contains("tui_width = 800"));
+        // 往返解析保持一致。
+        let parsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.window.tui_width, Some(800));
     }
 }

@@ -866,7 +866,8 @@ fn popup_refresh(shared: &Shared, popup: &Arc<Host>, busy: bool, status: &str) {
     } else {
         format!("{} {}", source.trim(), phonetic)
     };
-    let height = popup_height(&source_text, &result_text, status);
+    let width = popup_width(&source_text, &result_text);
+    let height = popup_height(&source_text, &result_text, status, width);
     let palette = config::load()
         .map(|config| config::Palette::from_theme(&config.theme))
         .unwrap_or_default();
@@ -884,6 +885,7 @@ fn popup_refresh(shared: &Shared, popup: &Arc<Host>, busy: bool, status: &str) {
         "theme_foreground": palette.foreground_hex(),
         "theme_muted": palette.muted_hex(),
         "theme_border": palette.border_hex(),
+        "popup_width": width,
         "popup_height": height,
     }));
     kwin::raise_soon();
@@ -923,12 +925,32 @@ fn popup_status(popup: &Arc<Host>, text: &str) {
     popup.update(json!({ "status_text": text }));
 }
 
-/// 根据内容估算弹窗高度：短文本紧凑、长文本最高 620。
+/// 弹窗内容区左右的固定占位：卡片外边距 8 + 图标栏 42 + 正文左 20 / 右 6。
+const CHROME_WIDTH: f32 = 76.0;
+/// 词头 20px 字号下，一个「单位宽」（CJK 记 2）约 10px。
+const SOURCE_UNIT: f32 = 10.0;
+/// 译文 24px 字号下，一个单位宽约 12px。
+const RESULT_UNIT: f32 = 12.0;
+
+/// 根据内容估算弹窗宽度：短词收窄、长文加宽，最高 720、最低 240。
+fn popup_width(source: &str, result: &str) -> f32 {
+    let source_units = max_line_units(source);
+    let result_units = max_line_units(result);
+    let natural = (source_units as f32 * SOURCE_UNIT)
+        .max(result_units as f32 * RESULT_UNIT)
+        + CHROME_WIDTH;
+    natural.clamp(240.0, 720.0)
+}
+
+/// 根据内容和已确定的宽度估算弹窗高度：短文本紧凑、长文本最高 620。
 /// 对应 ui/app.slint 的排版：上下 4px 外边距、正文 16px 内边距、
 /// 词头 20px 行高 28、间距 12、译文 24px 行高 34、状态行 11px 行高 16。
-fn popup_height(source: &str, result: &str, status: &str) -> f32 {
-    let source_lines = wrapped_lines(source, 54);
-    let result_lines = wrapped_lines(result, 43);
+fn popup_height(source: &str, result: &str, status: &str, width: f32) -> f32 {
+    let content = (width - CHROME_WIDTH).max(1.0);
+    let source_cols = (content / SOURCE_UNIT).floor().max(1.0) as usize;
+    let result_cols = (content / RESULT_UNIT).floor().max(1.0) as usize;
+    let source_lines = wrapped_lines(source, source_cols);
+    let result_lines = wrapped_lines(result, result_cols);
     let mut height = 8.0
         + 16.0
         + 16.0
@@ -939,6 +961,19 @@ fn popup_height(source: &str, result: &str, status: &str) -> f32 {
         height += 8.0 + 16.0;
     }
     height.clamp(110.0, 620.0)
+}
+
+/// 文本中最长一行占用的「单位宽」（CJK 记 2，其余记 1）。
+fn max_line_units(text: &str) -> usize {
+    text.lines()
+        .map(|line| {
+            line.chars()
+                .map(|ch| if ch as u32 > 0x2E80 { 2 } else { 1 })
+                .sum()
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1)
 }
 
 /// 按显示宽度估算换行行数（CJK 记 2 个单位）。
@@ -975,5 +1010,65 @@ fn update_config(update: impl FnOnce(&mut config::Config)) {
             }
         }
         Err(err) => tracing::warn!(error = %err, "读取配置失败，本次修改未保存"),
+    }
+}
+
+#[cfg(test)]
+mod popup_size_tests {
+    use super::*;
+
+    #[test]
+    fn cjk_counts_double_width() {
+        assert_eq!(max_line_units("ab"), 2);
+        assert_eq!(max_line_units("你"), 2);
+        assert_eq!(max_line_units("你好"), 4);
+        assert_eq!(max_line_units(""), 1);
+    }
+
+    #[test]
+    fn wrapped_lines_counts_display_width() {
+        // 宽度 4 个单位：「你好」(4) 一行，「你好你」(6) 两行。
+        assert_eq!(wrapped_lines("你好", 4), 1);
+        assert_eq!(wrapped_lines("你好你", 4), 2);
+        assert_eq!(wrapped_lines("", 4), 1);
+        // 多行分别计算再求和。
+        assert_eq!(wrapped_lines("ab\ncd", 4), 2);
+    }
+
+    #[test]
+    fn short_word_is_compact() {
+        let width = popup_width("word /wə:d/", "n. 话, 消息, 词");
+        assert!(width >= 240.0 && width <= 320.0, "短词宽度应紧凑: {width}");
+        let height = popup_height("word /wə:d/", "n. 话, 消息, 词", "", width);
+        assert!(height >= 110.0 && height <= 160.0, "短词高度应紧凑: {height}");
+    }
+
+    #[test]
+    fn long_text_widens_and_clamps() {
+        let source = "a".repeat(120);
+        let result = "译".repeat(120);
+        let width = popup_width(&source, &result);
+        assert!((width - 720.0).abs() < f32::EPSILON, "长文应夹到最大宽: {width}");
+        let height = popup_height(&source, &result, "", width);
+        assert!(height <= 620.0, "高度应夹到最大: {height}");
+    }
+
+    #[test]
+    fn status_line_adds_height() {
+        let width = 400.0;
+        let without = popup_height("hi", "你好", "", width);
+        let with_status = popup_height("hi", "你好", "正在翻译…", width);
+        assert!(with_status > without, "状态行应增加高度");
+    }
+
+    #[test]
+    fn phonetic_split_moves_to_headword() {
+        let (phonetic, rest) = split_phonetic("/kəˈmɑːnd/ n. 命令");
+        assert_eq!(phonetic, "/kəˈmɑːnd/");
+        assert_eq!(rest.trim(), "n. 命令");
+        // 非词典结果原样返回。
+        let (phonetic2, rest2) = split_phonetic("Hello world");
+        assert!(phonetic2.is_empty());
+        assert_eq!(rest2, "Hello world");
     }
 }

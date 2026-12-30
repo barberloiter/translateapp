@@ -5,6 +5,10 @@
 
 slint::include_modules!();
 
+#[path = "../niri.rs"]
+mod niri;
+#[path = "../pointer.rs"]
+mod pointer;
 #[path = "../popup.rs"]
 mod popup;
 #[path = "../socket.rs"]

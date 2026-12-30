@@ -17,6 +17,8 @@ use anyhow::Result;
 use serde_json::Value;
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use crate::niri;
+use crate::pointer;
 use crate::socket;
 use crate::TranslatePopup;
 
@@ -129,19 +131,38 @@ fn apply(weak: &slint::Weak<TranslatePopup>, state: &Arc<State>, message: Value)
     };
     let kind = message.get("kind").and_then(Value::as_str).unwrap_or_default();
     let fields = message.get("fields").cloned().unwrap_or(Value::Null);
+    tracing::debug!(kind, "收到弹窗指令");
 
     match kind {
         "show" => {
             apply_fields(&window, &fields);
-            if window.show().is_ok() {
-                window.invoke_grab_focus();
-                state.visible.store(true, Ordering::SeqCst);
-                *state
-                    .armed_at
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                    Instant::now() + FOCUS_ARM;
-                cancel_idle_exit();
+            // 先全透明，等定位到指针旁再显示内容，避免在默认位置闪现。
+            window.set_content_opacity(0.0);
+            let popup_width = fields
+                .get("popup_width")
+                .and_then(Value::as_f64)
+                .unwrap_or(640.0) as f32;
+            let popup_height = fields
+                .get("popup_height")
+                .and_then(Value::as_f64)
+                .unwrap_or(240.0) as f32;
+            match window.show() {
+                Ok(()) => {
+                    tracing::info!("弹窗已显示，开始定位");
+                    window.invoke_grab_focus();
+                    state.visible.store(true, Ordering::SeqCst);
+                    *state
+                        .armed_at
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        Instant::now() + FOCUS_ARM;
+                    cancel_idle_exit();
+                    position_at_pointer(&window, popup_width, popup_height);
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "弹窗显示失败");
+                    window.set_content_opacity(1.0);
+                }
             }
         }
         "update" => {
@@ -176,6 +197,9 @@ fn apply_fields(window: &TranslatePopup, fields: &Value) {
     }
     if let Some(value) = text("busy_text") {
         window.set_busy_text(value.into());
+    }
+    if let Some(value) = fields.get("popup_width").and_then(Value::as_f64) {
+        window.set_popup_width(value as f32);
     }
     if let Some(value) = fields.get("popup_height").and_then(Value::as_f64) {
         window.set_popup_height(value as f32);
@@ -249,6 +273,37 @@ fn schedule_idle_exit() {
 
 fn cancel_idle_exit() {
     IDLE_TIMER.with(|timer| timer.stop());
+}
+
+/// 在后台线程探测指针位置并把弹窗摆过去，完成后恢复内容不透明度。
+///
+/// 探测/定位失败（非 niri、无指针、超时）时也会恢复不透明度，
+/// 弹窗保持合成器默认位置，不影响使用。
+fn position_at_pointer(window: &TranslatePopup, popup_width: f32, popup_height: f32) {
+    let weak = window.as_weak();
+    let pid = std::process::id();
+    // 非 niri 环境无法定位，直接显示内容，跳过指针探测。
+    if !niri::available() {
+        window.set_content_opacity(1.0);
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("popup-position".into())
+        .spawn(move || {
+            let target = pointer::query();
+            if let Some(target) = target {
+                niri::position_popup(pid, &target, popup_width as f64, popup_height as f64);
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(window) = weak.upgrade() {
+                    window.set_content_opacity(1.0);
+                }
+            });
+        });
+    // 线程创建失败时直接显示内容，保证弹窗一定可见。
+    if spawned.is_err() {
+        window.set_content_opacity(1.0);
+    }
 }
 
 fn send_action(action: &'static str) {

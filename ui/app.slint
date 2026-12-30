@@ -36,16 +36,19 @@ component RailButton inherits Rectangle {
 
 export component TranslatePopup inherits Window {
     title: "TranslateApp";
-    width: 640px;
+    width: popup-width;
     height: popup-height;
     no-frame: true;
     background: transparent;
     always-on-top: true;
     default-font-family: "Noto Sans CJK SC";
 
-    // 由 Rust 按内容高度设置；直接 set_size 在 Wayland 下不会更新根元素高度，
-    // 会把内容算到窗口外。
+    // 由 Rust 按内容计算宽高；直接 set_size 在 Wayland 下不会更新根元素，
+    // 会把内容算到窗口外，所以宽高都通过属性下发。
+    in property <length> popup-width: 640px;
     in property <length> popup-height: 240px;
+    // 定位完成前先把内容设为全透明，避免弹窗在默认位置闪现一下再跳到指针旁。
+    in property <float> content-opacity: 1;
 
     // 主题配色由 Rust 按配置下发；未设置时使用默认深色主题。
     in property <color> theme-accent: #5b6cff;
@@ -94,6 +97,7 @@ export component TranslatePopup inherits Window {
             width: parent.width - 8px;
             height: parent.height - 8px;
             border-radius: 14px;
+            opacity: root.content-opacity;
             background: root.theme-background;
             border-width: 1px;
             border-color: root.theme-border;

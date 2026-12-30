@@ -41,6 +41,11 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 wl-clipboard-rs = "0.9"
+# Edge 在线神经语音（Read Aloud WebSocket 协议）。使用 edge-tts-rust 0.1，
+# 已实现微软最新的 v2 Sec-MS-GEC 合成协议（旧版 v1 token 已被拒 403）。
+# 依赖较重（reqwest/rustls/brotli/tokio-tungstenite 等），是可用性的取舍。
+# 朗读优先走 Edge，失败（网络/超时/无播放器）再回退系统 TTS。
+edge-tts-rust = "0.1"
 # 弹窗进程用 wlr-layer-shell 探测 Wayland 全局指针位置（niri 等合成器没有
 # 通用的指针坐标协议）。Slint 的 winit 后端已经依赖同一版本，不会增加体积。
 smithay-client-toolkit = { version = "=0.20.0", default-features = false }

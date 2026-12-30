@@ -77,7 +77,6 @@ pub fn run() -> Result<()> {
     popup.on_copy_requested(|| send_action("copy"));
     popup.on_speak_requested(|| send_action("speak"));
     popup.on_favorite_requested(|| send_action("favorite"));
-    popup.on_swap_requested(|| send_action("swap"));
     {
         let weak = weak.clone();
         let state = state.clone();
@@ -157,20 +156,11 @@ fn apply_fields(window: &TranslatePopup, fields: &Value) {
     let text = |key: &str| fields.get(key).and_then(Value::as_str);
     let boolean = |key: &str| fields.get(key).and_then(Value::as_bool);
 
-    if let Some(value) = text("source_lang_name") {
-        window.set_source_lang_name(value.into());
-    }
-    if let Some(value) = text("target_lang_name") {
-        window.set_target_lang_name(value.into());
-    }
     if let Some(value) = text("source_text") {
         window.set_source_text(value.into());
     }
     if let Some(value) = text("result_text") {
         window.set_result_text(value.into());
-    }
-    if let Some(value) = text("provider_text") {
-        window.set_provider_text(value.into());
     }
     if let Some(value) = text("status_text") {
         window.set_status_text(value.into());
@@ -186,18 +176,6 @@ fn apply_fields(window: &TranslatePopup, fields: &Value) {
     }
     if let Some(value) = text("busy_text") {
         window.set_busy_text(value.into());
-    }
-    if let Some(value) = text("copy_label") {
-        window.set_copy_label(value.into());
-    }
-    if let Some(value) = text("replace_label") {
-        window.set_replace_label(value.into());
-    }
-    if let Some(value) = text("speak_label") {
-        window.set_speak_label(value.into());
-    }
-    if let Some(value) = text("favorite_label") {
-        window.set_favorite_label(value.into());
     }
     if let Some(value) = fields.get("popup_height").and_then(Value::as_f64) {
         window.set_popup_height(value as f32);

@@ -24,7 +24,7 @@ TranslateApp 由三个可执行文件组成：
 ### 功能
 
 - 划词翻译：读取 Wayland PRIMARY 选区，在弹窗中显示译文。
-- 弹窗操作：复制、替换选区、朗读、收藏、互换语言、关闭；点击其他窗口自动关闭。
+- 弹窗操作：右侧竖排图标提供复制、替换选区、朗读、收藏、关闭；词典结果首行显示词头与音标；点击其他窗口自动关闭。
 - 输入翻译：在 TUI 中输入文本翻译；打开 TUI 时会自动启动后端。可在设置中开启/关闭“自动填入选区”。
 - 截图翻译：KDE 下用 Spectacle 框选，其他 Wayland 桌面走 portal；模型开启图片翻译时优先交给模型，否则用 Tesseract OCR。
 - 翻译服务：OpenAI 兼容接口（OpenAI、Ollama、vLLM 等）、DeepL、LibreTranslate。
@@ -437,7 +437,7 @@ chmod 600 ~/.config/translateapp/config.toml
 
 #### 弹窗
 
-弹窗提供复制、替换、朗读、收藏、互换语言和关闭按钮；点击其他窗口会自动关闭。
+弹窗右侧竖排图标提供关闭、复制、替换选区、朗读和收藏；词典命中时首行显示“词头 音标”，下方依次显示义项。点击其他窗口会自动关闭。
 
 ### 已知限制
 
@@ -527,7 +527,7 @@ Project: <https://github.com/barberloiter/translateapp>
 ### Features
 
 - Selection translation from the Wayland PRIMARY selection.
-- Popup actions: copy, replace, speak, favorite, swap languages and close; clicking another window closes the popup.
+- Popup actions: the vertical icon rail on the right provides copy, replace selection, speak, favorite and close; dictionary results show the headword and phonetic on the first line; clicking another window closes the popup.
 - Input translation in the TUI; the TUI starts the backend if needed. Auto-filling the selection can be toggled in settings.
 - Screenshot translation with Spectacle on KDE or the portal on other Wayland desktops; when the model supports image input it translates the image directly, otherwise Tesseract OCR is used.
 - Providers: OpenAI-compatible APIs (OpenAI, Ollama, vLLM, …), DeepL and LibreTranslate.
@@ -941,7 +941,7 @@ Settings: `↑`/`↓` or `k`/`j` to select, `←`/`→` to adjust, `Enter`/`Spac
 
 #### Popup
 
-The popup provides copy, replace, speak, favorite, swap languages and close buttons. Clicking another window closes it.
+The vertical icon rail on the right provides close, copy, replace selection, speak and favorite. Dictionary results show the headword and phonetic on the first line, followed by the senses. Clicking another window closes the popup.
 
 ### Known limitations
 

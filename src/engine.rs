@@ -819,16 +819,9 @@ fn toggle_favorite(popup: &Arc<Host>, shared: &Arc<Shared>) {
         t!("status.unfavorited")
     }
     .to_string();
-    let favorite_label = if favorited {
-        t!("popup.favorited")
-    } else {
-        t!("popup.favorite")
-    }
-    .to_string();
     popup.update(json!({
         "favorited": favorited,
         "status_text": message,
-        "favorite_label": favorite_label,
     }));
 }
 
@@ -863,38 +856,29 @@ fn popup_notice(shared: &Shared, popup: &Arc<Host>, message: &str) {
 fn popup_refresh(shared: &Shared, popup: &Arc<Host>, busy: bool, status: &str) {
     let source = get(&shared.last_source);
     let result = get(&shared.last_result);
-    let source_lang = get(&shared.last_source_lang);
-    let target_lang = get(&shared.last_target_lang);
-    let provider = get(&shared.last_provider);
     let favorited = shared.favorited.load(Ordering::Relaxed);
     let error = shared.last_error.load(Ordering::Relaxed);
 
-    let favorite_label = if favorited {
-        t!("popup.favorited")
+    // 词典结果首行的音标提到词头行，义项从音标之后开始显示。
+    let (phonetic, result_text) = split_phonetic(&result);
+    let source_text = if phonetic.is_empty() {
+        source
     } else {
-        t!("popup.favorite")
-    }
-    .to_string();
-    let height = popup_height(&source, &result);
+        format!("{} {}", source.trim(), phonetic)
+    };
+    let height = popup_height(&source_text, &result_text, status);
     let palette = config::load()
         .map(|config| config::Palette::from_theme(&config.theme))
         .unwrap_or_default();
 
     popup.show(json!({
-        "source_lang_name": lang::display_name(&source_lang, &source),
-        "target_lang_name": lang::label(&target_lang),
-        "source_text": source,
-        "result_text": result,
-        "provider_text": provider,
+        "source_text": source_text,
+        "result_text": result_text,
         "status_text": status,
         "busy": busy,
         "error": error,
         "favorited": favorited,
         "busy_text": t!("popup.translating").to_string(),
-        "copy_label": t!("popup.copy").to_string(),
-        "replace_label": t!("popup.replace").to_string(),
-        "speak_label": t!("popup.speak").to_string(),
-        "favorite_label": favorite_label,
         "theme_accent": palette.accent_hex(),
         "theme_background": palette.background_hex(),
         "theme_foreground": palette.foreground_hex(),
@@ -904,6 +888,28 @@ fn popup_refresh(shared: &Shared, popup: &Arc<Host>, busy: bool, status: &str) {
     }));
     kwin::raise_soon();
     shared.popup_visible.store(true, Ordering::Relaxed);
+}
+
+/// 拆出词典结果开头的音标：`/kəˈmɑːnd/ n. 命令` -> `("/kəˈmɑːnd/", "n. 命令")`。
+/// 只认行首 `/.../` 且后面紧跟空白或行尾的格式，非词典结果原样返回。
+fn split_phonetic(result: &str) -> (String, String) {
+    let line_end = result.find('\n').unwrap_or(result.len());
+    let first = result[..line_end].trim_start();
+    let rest = &result[line_end..];
+    if let Some(after_open) = first.strip_prefix('/') {
+        if let Some(close) = after_open.find('/') {
+            let after = &after_open[close + 1..];
+            if after.chars().next().map_or(true, char::is_whitespace) {
+                let phonetic = format!("/{}/", &after_open[..close]);
+                let remainder = after.trim_start();
+                let mut text = String::with_capacity(remainder.len() + rest.len());
+                text.push_str(remainder);
+                text.push_str(rest);
+                return (phonetic, text);
+            }
+        }
+    }
+    (String::new(), result.to_string())
 }
 
 fn popup_hide(shared: &Shared, popup: &Arc<Host>) {
@@ -918,11 +924,21 @@ fn popup_status(popup: &Arc<Host>, text: &str) {
 }
 
 /// 根据内容估算弹窗高度：短文本紧凑、长文本最高 620。
-fn popup_height(source: &str, result: &str) -> f32 {
-    let source_lines = wrapped_lines(source, 76);
-    let result_lines = wrapped_lines(result, 46);
-    let height = 64.0 + 24.0 * source_lines as f32 + 20.0 + 36.0 * result_lines as f32 + 58.0 + 34.0;
-    height.clamp(220.0, 620.0)
+/// 对应 ui/app.slint 的排版：上下 4px 外边距、正文 16px 内边距、
+/// 词头 20px 行高 28、间距 12、译文 24px 行高 34、状态行 11px 行高 16。
+fn popup_height(source: &str, result: &str, status: &str) -> f32 {
+    let source_lines = wrapped_lines(source, 54);
+    let result_lines = wrapped_lines(result, 43);
+    let mut height = 8.0
+        + 16.0
+        + 16.0
+        + 28.0 * source_lines as f32
+        + 12.0
+        + 34.0 * result_lines as f32;
+    if !status.trim().is_empty() {
+        height += 8.0 + 16.0;
+    }
+    height.clamp(110.0, 620.0)
 }
 
 /// 按显示宽度估算换行行数（CJK 记 2 个单位）。

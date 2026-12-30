@@ -174,13 +174,11 @@ mod tests {
     #[test]
     fn popup_labels_follow_locale() {
         rust_i18n::set_locale("ja");
-        assert_eq!(&*t!("popup.copy"), "コピー");
-        assert_eq!(&*t!("popup.replace"), "置換");
-        assert_eq!(&*t!("popup.speak"), "読み上げ");
-        assert_eq!(&*t!("popup.favorite"), "保存");
+        assert_eq!(&*t!("popup.translating"), "翻訳中…");
+        assert_eq!(&*t!("status.copied"), "クリップボードにコピーしました");
         rust_i18n::set_locale("de");
-        assert_eq!(&*t!("popup.copy"), "Kopieren");
-        assert_eq!(&*t!("popup.favorited"), "Gespeichert");
+        assert_eq!(&*t!("popup.translating"), "Wird übersetzt…");
+        assert_eq!(&*t!("status.copied"), "In die Zwischenablage kopiert");
         rust_i18n::set_locale("en");
     }
 

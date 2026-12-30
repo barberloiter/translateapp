@@ -1,76 +1,29 @@
 import { ScrollView } from "std-widgets.slint";
 
-// 底栏动作按钮：线性图标 + 文字，终端风格。
-component ActionButton inherits Rectangle {
-    in property <string> label;
+// 右侧竖排图标按钮：仅线性图标，无文字；悬停时用主题强调色高亮。
+component RailButton inherits Rectangle {
     in property <string> icon;
     in property <bool> filled: false;
-    in property <color> tint: #b9c0cc;
+    in property <color> tint: #8f97a5;
+    in property <color> accent: #5b6cff;
     callback clicked();
 
-    height: 28px;
-    width: 104px;
-    border-radius: 7px;
+    width: 34px;
+    height: 32px;
+    border-radius: 8px;
     background: touch.has-hover ? #ffffff12 : transparent;
 
-    HorizontalLayout {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 7px;
-        alignment: center;
-
-        Path {
-            width: 17px;
-            height: 17px;
-            viewbox-width: 18;
-            viewbox-height: 18;
-            fill: root.filled ? root.tint : transparent;
-            stroke: root.tint;
-            stroke-width: 1.4px;
-            commands: root.icon;
-        }
-
-        Text {
-            text: root.label;
-            color: root.tint;
-            font-size: 13px;
-            vertical-alignment: center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-component IconButton inherits Rectangle {
-    in property <string> glyph;
-    in property <length> glyph-size: 16px;
-    in property <color> tint: #8f97a5;
-    callback clicked();
-
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    background: touch.has-hover ? #ffffff14 : transparent;
-
-    Text {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        text: root.glyph;
-        color: root.tint;
-        font-size: root.glyph-size;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        viewbox-width: 18;
+        viewbox-height: 18;
+        fill: root.filled ? root.tint : transparent;
+        stroke: root.filled ? root.tint : (touch.has-hover ? root.accent : root.tint);
+        stroke-width: 1.5px;
+        commands: root.icon;
     }
 
     touch := TouchArea {
@@ -91,8 +44,8 @@ export component TranslatePopup inherits Window {
     default-font-family: "Noto Sans CJK SC";
 
     // 由 Rust 按内容高度设置；直接 set_size 在 Wayland 下不会更新根元素高度，
-    // 会把底栏算到窗口外。
-    in property <length> popup-height: 420px;
+    // 会把内容算到窗口外。
+    in property <length> popup-height: 240px;
 
     // 主题配色由 Rust 按配置下发；未设置时使用默认深色主题。
     in property <color> theme-accent: #5b6cff;
@@ -101,23 +54,16 @@ export component TranslatePopup inherits Window {
     in property <color> theme-muted: #8b929e;
     in property <color> theme-border: #3a3f47;
 
-    in property <string> source-lang-name: "";
-    in property <string> target-lang-name: "";
+    // source-text 在词典命中时已经拼好「词头 /音标/」，其余情况是原文。
     in property <string> source-text: "";
     in property <string> result-text: "";
-    in property <string> provider-text: "";
     in property <string> status-text: "";
     in property <bool> busy: false;
     in property <bool> error: false;
     in property <bool> favorited: false;
     // 文案由 Rust 按界面语言下发，Slint 侧不持有可翻译文本。
     in property <string> busy-text: "Translating…";
-    in property <string> copy-label: "Copy";
-    in property <string> replace-label: "Replace";
-    in property <string> speak-label: "Speak";
-    in property <string> favorite-label: "Save";
 
-    callback swap-requested();
     callback copy-requested();
     callback replace-requested();
     callback speak-requested();
@@ -142,200 +88,116 @@ export component TranslatePopup inherits Window {
             root.deactivated();
         }
 
-        // 带内边距的圆角卡片；内部用绝对定位，避免嵌套布局把底栏挤出窗口。
         card := Rectangle {
             x: 4px;
             y: 4px;
             width: parent.width - 8px;
             height: parent.height - 8px;
-            border-radius: 16px;
+            border-radius: 14px;
             background: root.theme-background;
             border-width: 1px;
             border-color: root.theme-border;
             clip: true;
 
-        // 顶部：语言对 + 互换 + 关闭
-        HorizontalLayout {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: 52px;
-            padding-left: 22px;
-            padding-right: 14px;
-            spacing: 9px;
-            alignment: start;
+            // 正文：词头/原文 + 大字译文，可滚动；右侧留出图标栏。
+            ScrollView {
+                x: 0;
+                y: 0;
+                width: card.width - 42px;
+                height: card.height;
 
-            Text {
-                text: root.source-lang-name;
-                color: root.theme-foreground;
-                font-size: 15px;
-                vertical-alignment: center;
-            }
-
-            IconButton {
-                glyph: "⇄";
-                glyph-size: 17px;
-                tint: root.theme-muted;
-                clicked => {
-                    root.swap-requested();
-                }
-            }
-
-            Text {
-                text: root.target-lang-name;
-                color: root.theme-foreground;
-                font-size: 15px;
-                vertical-alignment: center;
-            }
-
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 1px;
-            }
-
-            Text {
-                text: root.provider-text;
-                color: root.theme-muted;
-                font-size: 10px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            IconButton {
-                glyph: "×";
-                glyph-size: 18px;
-                tint: root.theme-muted;
-                clicked => {
-                    root.close-requested();
-                }
-            }
-        }
-
-        Rectangle {
-            x: 0;
-            y: 52px;
-            width: 100%;
-            height: 1px;
-            background: root.theme-border;
-        }
-
-        // 正文：原文（左侧竖线）+ 大字译文
-        ScrollView {
-            x: 0;
-            y: 53px;
-            width: 100%;
-            height: card.height - 112px;
-
-            VerticalLayout {
-                alignment: start;
-                padding-left: 22px;
-                padding-right: 22px;
-                padding-top: 18px;
-                padding-bottom: 16px;
-                spacing: 20px;
-
-                HorizontalLayout {
+                VerticalLayout {
                     alignment: start;
-                    spacing: 14px;
-
-                    Rectangle {
-                        width: 3px;
-                        min-height: 18px;
-                        border-radius: 2px;
-                        background: root.theme-accent;
-                    }
+                    padding-left: 20px;
+                    padding-right: 6px;
+                    padding-top: 16px;
+                    padding-bottom: 16px;
+                    spacing: 12px;
 
                     Text {
                         text: root.source-text == "" ? " " : root.source-text;
-                        color: root.theme-muted;
-                        font-size: 15px;
+                        color: root.theme-foreground;
+                        font-size: 20px;
+                        font-weight: 500;
                         wrap: char-wrap;
-                        horizontal-stretch: 1;
+                        vertical-alignment: top;
+                    }
+
+                    Text {
+                        text: root.busy ? root.busy-text : (root.result-text == "" ? " " : root.result-text);
+                        color: root.busy ? root.theme-muted : (root.error ? #ff9a9a : root.theme-foreground);
+                        font-size: 24px;
+                        font-weight: 500;
+                        wrap: char-wrap;
+                        vertical-alignment: top;
+                    }
+
+                    Text {
+                        visible: root.status-text != "";
+                        text: root.status-text;
+                        color: root.theme-muted;
+                        font-size: 11px;
+                        wrap: char-wrap;
                         vertical-alignment: top;
                     }
                 }
+            }
 
-                Text {
-                    text: root.busy ? root.busy-text : (root.result-text == "" ? " " : root.result-text);
-                    color: root.busy ? root.theme-muted : (root.error ? #ff9a9a : root.theme-foreground);
-                    font-size: 24px;
-                    font-weight: 500;
-                    wrap: char-wrap;
-                    vertical-alignment: top;
+            // 右侧竖排操作图标：关闭 / 复制 / 替换 / 朗读 / 收藏。
+            VerticalLayout {
+                x: card.width - 40px;
+                y: 8px;
+                width: 34px;
+                height: card.height - 16px;
+                spacing: 4px;
+                alignment: start;
+
+                RailButton {
+                    icon: "M 4 4 L 14 14 M 14 4 L 4 14";
+                    tint: root.theme-muted;
+                    accent: root.theme-accent;
+                    clicked => {
+                        root.close-requested();
+                    }
                 }
-            }
-        }
 
-        Rectangle {
-            x: 0;
-            y: card.height - 59px;
-            width: 100%;
-            height: 1px;
-            background: root.theme-border;
-        }
-
-        // 底栏：复制 / 替换 / 朗读 / 收藏
-        HorizontalLayout {
-            x: 0;
-            y: card.height - 58px;
-            width: parent.width;
-            height: 58px;
-            padding-left: 18px;
-            padding-right: 18px;
-            spacing: 24px;
-            alignment: start;
-
-            ActionButton {
-                label: root.copy-label;
-                icon: "M 6 6 L 15 6 L 15 15 L 6 15 Z M 12 3 L 3 3 L 3 12";
-                tint: root.theme-muted;
-                clicked => {
-                    root.copy-requested();
+                RailButton {
+                    icon: "M 6 6 L 15 6 L 15 15 L 6 15 Z M 12 3 L 3 3 L 3 12";
+                    tint: root.theme-muted;
+                    accent: root.theme-accent;
+                    clicked => {
+                        root.copy-requested();
+                    }
                 }
-            }
 
-            ActionButton {
-                label: root.replace-label;
-                icon: "M 3 6 L 14 6 M 11 3 L 14 6 L 11 9 M 15 12 L 4 12 M 7 9 L 4 12 L 7 15";
-                tint: root.theme-muted;
-                clicked => {
-                    root.replace-requested();
+                RailButton {
+                    icon: "M 3 6 L 14 6 M 11 3 L 14 6 L 11 9 M 15 12 L 4 12 M 7 9 L 4 12 L 7 15";
+                    tint: root.theme-muted;
+                    accent: root.theme-accent;
+                    clicked => {
+                        root.replace-requested();
+                    }
                 }
-            }
 
-            ActionButton {
-                label: root.speak-label;
-                icon: "M 3 7 L 6 7 L 10 3 L 10 15 L 6 11 L 3 11 Z M 12.5 6 C 14.5 7.2 14.5 10.8 12.5 12";
-                tint: root.theme-muted;
-                clicked => {
-                    root.speak-requested();
+                RailButton {
+                    icon: "M 3 7 L 6 7 L 10 3 L 10 15 L 6 11 L 3 11 Z M 12.5 6 C 14.5 7.2 14.5 10.8 12.5 12";
+                    tint: root.theme-muted;
+                    accent: root.theme-accent;
+                    clicked => {
+                        root.speak-requested();
+                    }
                 }
-            }
 
-            ActionButton {
-                width: 120px;
-                label: root.favorite-label;
-                icon: "M 9 2 L 11.2 7 L 16.6 7.6 L 12.4 11.1 L 13.7 16.4 L 9 13.5 L 4.3 16.4 L 5.6 11.1 L 1.4 7.6 L 6.8 7 Z";
-                filled: root.favorited;
-                tint: root.favorited ? #f2c94c : root.theme-muted;
-                clicked => {
-                    root.favorite-requested();
+                RailButton {
+                    icon: "M 9 2 L 11.2 7 L 16.6 7.6 L 12.4 11.1 L 13.7 16.4 L 9 13.5 L 4.3 16.4 L 5.6 11.1 L 1.4 7.6 L 6.8 7 Z";
+                    filled: root.favorited;
+                    tint: root.favorited ? #f2c94c : root.theme-muted;
+                    accent: root.theme-accent;
+                    clicked => {
+                        root.favorite-requested();
+                    }
                 }
-            }
-
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 1px;
-            }
-
-            Text {
-                text: root.status-text;
-                color: root.theme-muted;
-                font-size: 11px;
-                vertical-alignment: center;
-                overflow: elide;
             }
         }
     }
-}
 }

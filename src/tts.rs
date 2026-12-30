@@ -9,10 +9,16 @@ use anyhow::{anyhow, Result};
 /// （网络失败 / 超时 / 无可用播放器）时回退到系统 TTS
 /// （speech-dispatcher，再退回 espeak-ng）。后台执行，不阻塞 UI。
 pub async fn speak(text: &str, lang: &str) -> Result<()> {
+    // 朗读前先去掉音标（如 /ˈæpl/），弹窗显示不受影响；
+    // 去掉后没有可朗读内容就直接返回，避免念出乱码。
+    let text = strip_pronunciation(text);
+    if text.trim().is_empty() {
+        return Ok(());
+    }
     if let Some((voice, lang_tag)) = edge_voice(lang) {
         // 网络合成加超时，避免慢网拖住回退；播放是本地操作，不计入超时。
         let synthesis =
-            tokio::time::timeout(Duration::from_secs(15), synthesize_edge(text, voice, lang_tag));
+            tokio::time::timeout(Duration::from_secs(15), synthesize_edge(&text, voice, lang_tag));
         match synthesis.await {
             Ok(Ok(path)) => {
                 // mpv/ffplay 是阻塞进程调用，放到阻塞线程池里等待播放完成，
@@ -37,7 +43,7 @@ pub async fn speak(text: &str, lang: &str) -> Result<()> {
             }
         }
     }
-    speak_system(text, lang).await
+    speak_system(&text, lang).await
 }
 
 /// 合成一段语音并写入临时 MP3 文件，返回文件路径。
@@ -185,6 +191,80 @@ fn map_lang(lang: &str) -> String {
     }
 }
 
+/// 去掉文本中的音标片段（如 `/ˈæpl/`），供 TTS 朗读前清洗。
+/// 只删除“内容含 IPA 字符且不太长（≤40 字符）”的 `/.../` 片段；
+/// `and/or`、`他/她` 这类普通斜杠分隔保留原样。删除后整理多余空白。
+fn strip_pronunciation(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '/' {
+            // 找闭合斜杠；未闭合的 `/` 一律保留。
+            if let Some(offset) = chars[i + 1..].iter().position(|&c| c == '/') {
+                let end = i + 1 + offset;
+                let content: String = chars[i + 1..end].iter().collect();
+                let ipa = content.chars().any(is_ipa_char);
+                // 非空、含 IPA、长度合理才当作音标删除，避免误伤长句。
+                if !content.is_empty() && ipa && content.chars().count() <= 40 {
+                    i = end + 1;
+                    continue;
+                }
+            }
+            out.push('/');
+            i += 1;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    tidy_whitespace(&out)
+}
+
+/// 判断单个字符是否属于 IPA 音标相关 Unicode 区段。
+fn is_ipa_char(c: char) -> bool {
+    matches!(c as u32,
+        0x0250..=0x02AF   // IPA Extensions（æ ɛ ʊ ə ...）
+        | 0x02B0..=0x02FF // Spacing Modifier Letters（ˈ ˌ ː ʰ ...）
+        | 0x1D00..=0x1D7F // Phonetic Extensions
+        | 0x1D80..=0x1DBF // Phonetic Extensions Supplement
+        | 0x0300..=0x036F // Combining Diacritical Marks
+    )
+}
+
+/// 保守地整理空白：折叠连续空白为单个空格、去掉标点前的空格、
+/// 去掉首尾空白。只动空白，不删任何真实词。
+fn tidy_whitespace(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev_space = false;
+    for c in s.chars() {
+        if c.is_whitespace() {
+            // 行首空白直接跳过；连续空白只留一个。
+            if !out.is_empty() {
+                prev_space = true;
+            }
+        } else {
+            if prev_space {
+                // 标点紧跟前词，不留空格（如 "word ." → "word."）。
+                if !is_punct(c) {
+                    out.push(' ');
+                }
+                prev_space = false;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// 判断是否为常见中英文标点（用于去掉其前面的多余空格）。
+fn is_punct(c: char) -> bool {
+    matches!(c,
+        ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '}'
+        | '，' | '。' | '！' | '？' | '；' | '：' | '、' | '）' | '】' | '》'
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +307,34 @@ mod tests {
     fn edge_voice_is_case_insensitive() {
         assert_eq!(edge_voice("EN").unwrap().0, edge_voice("en").unwrap().0);
         assert_eq!(edge_voice("JA").unwrap().0, edge_voice("ja").unwrap().0);
+    }
+
+    #[test]
+    fn strip_pronunciation_removes_leading_phonetic() {
+        // 词典结果开头的音标要删掉，释义保留。
+        assert_eq!(strip_pronunciation("/ˈæpl/ n. 苹果, 家伙"), "n. 苹果, 家伙");
+    }
+
+    #[test]
+    fn strip_pronunciation_keeps_plain_slashes() {
+        // 不含 IPA 的斜杠分隔原样保留。
+        assert_eq!(strip_pronunciation("and/or"), "and/or");
+        assert_eq!(strip_pronunciation("他/她"), "他/她");
+        assert_eq!(strip_pronunciation("w/w"), "w/w");
+    }
+
+    #[test]
+    fn strip_pronunciation_handles_mid_and_multiple() {
+        assert_eq!(strip_pronunciation("Hello /həˈloʊ/ world"), "Hello world");
+        assert_eq!(strip_pronunciation("word /ˈwɜːd/ means 意思"), "word means 意思");
+        // 多个音标片段都要删掉，只剩空白时返回空串。
+        assert_eq!(strip_pronunciation("/ˈheloʊ/ /həˈloʊ/"), "");
+    }
+
+    #[test]
+    fn strip_pronunciation_keeps_unterminated_slash() {
+        // 未闭合的 `/` 一律保留。
+        assert_eq!(strip_pronunciation("a / b /c"), "a / b /c");
     }
 
     /// 联网冒烟测试：验证 Edge TTS 协议与所选语音名仍然有效。

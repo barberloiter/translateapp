@@ -136,8 +136,11 @@ fn apply(weak: &slint::Weak<TranslatePopup>, state: &Arc<State>, message: Value)
     match kind {
         "show" => {
             apply_fields(&window, &fields);
-            // 先全透明，等定位到指针旁再显示内容，避免在默认位置闪现。
-            window.set_content_opacity(0.0);
+            let was_visible = state.visible.load(Ordering::SeqCst);
+            let busy = fields
+                .get("busy")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let popup_width = fields
                 .get("popup_width")
                 .and_then(Value::as_f64)
@@ -146,9 +149,17 @@ fn apply(weak: &slint::Weak<TranslatePopup>, state: &Arc<State>, message: Value)
                 .get("popup_height")
                 .and_then(Value::as_f64)
                 .unwrap_or(240.0) as f32;
+            // 只有首次显示（之前不可见）或开始新的翻译（busy）才把弹窗摆到指针旁。
+            // 翻译完成等后续更新原地刷新内容即可：此时指针可能已经移开，重新定位
+            // 会让弹窗跟着跳，而且反复的透明/不透明切换会造成闪烁。
+            let needs_position = busy || !was_visible;
+            // 首次显示先全透明，定位到指针旁再显示内容，避免在默认位置闪现。
+            if !was_visible {
+                window.set_content_opacity(0.0);
+            }
             match window.show() {
                 Ok(()) => {
-                    tracing::info!("弹窗已显示，开始定位");
+                    tracing::info!(busy, needs_position, "弹窗已显示");
                     window.invoke_grab_focus();
                     state.visible.store(true, Ordering::SeqCst);
                     *state
@@ -157,7 +168,9 @@ fn apply(weak: &slint::Weak<TranslatePopup>, state: &Arc<State>, message: Value)
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                         Instant::now() + FOCUS_ARM;
                     cancel_idle_exit();
-                    position_at_pointer(&window, popup_width, popup_height);
+                    if needs_position {
+                        position_at_pointer(&window, popup_width, popup_height);
+                    }
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "弹窗显示失败");

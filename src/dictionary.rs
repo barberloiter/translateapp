@@ -17,8 +17,14 @@
 //! 匹配，自动去掉释义开头的音标、词性标记（`n.`、`vt.` 等）和方括号标签
 //! （`[医]`、`【圣经】` 等），并按常见分隔符（`；`、`，`、`、`、`;`、`, `）
 //! 把多个义项拆开，因此 `word<TAB>/音标/ n. 苹果, 家伙` 也能用"苹果"查到。
+//!
+//! 为了在几十万到上百万词条时保持低内存与快速查询，索引不使用
+//! `HashMap<String, Vec<String>>`（每个键/值都有独立堆分配），而是把
+//! 所有文本放进一个连续 `String` arena，再用按字节序排序的紧凑条目数组
+//! 记录区间偏移，查询时二分查找；加载后不再保留原始文件内容。
 
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
@@ -27,15 +33,40 @@ use crate::config::{Config, DictionaryConfig};
 use crate::lang;
 use crate::translate::Output;
 
+/// `arena` 中的一段字节区间。
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    start: u32,
+    len: u32,
+}
+
+impl Span {
+    fn get<'a>(&self, arena: &'a str) -> &'a str {
+        let start = self.start as usize;
+        &arena[start..start + self.len as usize]
+    }
+}
+
+/// 一条索引记录：键与值都是 `Index::arena` 中的区间。
+#[derive(Clone, Copy)]
+struct Entry {
+    key: Span,
+    value: Span,
+}
+
+/// 一个词典文件加载后的紧凑索引（正向 + 反向），按 key 字节序排序。
+struct Index {
+    arena: String,
+    forward: Vec<Entry>,
+    reverse: Vec<Entry>,
+}
+
 /// 一个词典文件加载后的条目索引。
 struct DictData {
     /// 文件修改时间；变化时重新加载。
     modified: Option<SystemTime>,
     size: u64,
-    /// 词条 -> 释义列表（同一词条可有多条）。键统一小写。
-    forward: HashMap<String, Vec<String>>,
-    /// 释义 -> 词条列表（用于反向查询）。键统一小写。
-    reverse: HashMap<String, Vec<String>>,
+    index: Index,
 }
 
 static CACHE: LazyLock<Mutex<HashMap<PathBuf, DictData>>> =
@@ -60,11 +91,8 @@ pub fn lookup(config: &Config, text: &str) -> Option<Output> {
         if lang_matches(&entry.source_lang, &config.source_lang, &query)
             && lang_matches(&entry.target_lang, &config.target_lang, &query)
         {
-            if let Some(definitions) = find(&data.forward, &query) {
-                return Some(Output {
-                    text: definitions.join("\n"),
-                    provider: name,
-                });
+            if let Some(text) = data.index.lookup_forward(&query) {
+                return Some(Output { text, provider: name });
             }
         }
 
@@ -72,11 +100,8 @@ pub fn lookup(config: &Config, text: &str) -> Option<Output> {
         if lang_matches(&entry.target_lang, &config.source_lang, &query)
             && lang_matches(&entry.source_lang, &config.target_lang, &query)
         {
-            if let Some(words) = find(&data.reverse, &query) {
-                return Some(Output {
-                    text: words.join("\n"),
-                    provider: name,
-                });
+            if let Some(text) = data.index.lookup_reverse(&query) {
+                return Some(Output { text, provider: name });
             }
         }
     }
@@ -99,14 +124,13 @@ fn get_or_load<'a>(
     };
     if stale {
         match parse_file(&path) {
-            Some((forward, reverse)) => {
+            Some(index) => {
                 cache.insert(
                     path.clone(),
                     DictData {
                         modified,
                         size,
-                        forward,
-                        reverse,
+                        index,
                     },
                 );
             }
@@ -120,44 +144,199 @@ fn get_or_load<'a>(
     cache.get(&path)
 }
 
-fn parse_file(path: &Path) -> Option<(HashMap<String, Vec<String>>, HashMap<String, Vec<String>>)> {
-    let text = std::fs::read_to_string(path).ok()?;
-    Some(parse_lines(&text))
+fn parse_file(path: &Path) -> Option<Index> {
+    let file = std::fs::File::open(path).ok()?;
+    let capacity = file.metadata().map(|meta| meta.len() as usize).unwrap_or(0);
+    parse_reader(BufReader::new(file), capacity)
 }
 
-fn parse_lines(text: &str) -> (HashMap<String, Vec<String>>, HashMap<String, Vec<String>>) {
-    let mut forward: HashMap<String, Vec<String>> = HashMap::new();
-    let mut reverse: HashMap<String, Vec<String>> = HashMap::new();
+fn parse_reader(reader: impl BufRead, capacity: usize) -> Option<Index> {
+    let mut builder = Builder::new(capacity);
+    for line in reader.lines() {
+        let line = line.ok()?;
+        builder.add_line(&line);
+    }
+    Some(builder.finish())
+}
 
-    for line in text.lines() {
-        let line = line.trim();
+struct Builder {
+    arena: String,
+    forward: Vec<Entry>,
+    reverse: Vec<Entry>,
+}
+
+impl Builder {
+    fn new(capacity: usize) -> Self {
+        // arena 除了原文释义，还要存词条和拆出的反查义项键，约为文件大小的
+        // 2～2.5 倍；一次性预留避免加载过程中反复翻倍扩容造成内存峰值。
+        Self {
+            arena: String::with_capacity(capacity.saturating_mul(5) / 2),
+            forward: Vec::new(),
+            reverse: Vec::new(),
+        }
+    }
+
+    fn push_str(&mut self, text: &str) -> Span {
+        let start = self.arena.len();
+        debug_assert!(start + text.len() <= u32::MAX as usize);
+        self.arena.push_str(text);
+        Span {
+            start: start as u32,
+            len: text.len() as u32,
+        }
+    }
+
+    fn push_lower(&mut self, text: &str) -> Span {
+        if text.chars().any(char::is_uppercase) {
+            let lower = text.to_lowercase();
+            self.push_str(&lower)
+        } else {
+            self.push_str(text)
+        }
+    }
+
+    fn add_line(&mut self, raw: &str) {
+        let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
-            continue;
+            return;
         }
         let Some((word, definition)) = split_entry(line) else {
-            continue;
+            return;
         };
         let word = word.trim();
         let definition = definition.trim();
         if word.is_empty() || definition.is_empty() {
-            continue;
+            return;
         }
 
-        let entries = forward.entry(word.to_lowercase()).or_default();
-        if !entries.iter().any(|item| item == definition) {
-            entries.push(definition.to_string());
-        }
+        let word_orig = self.push_str(word);
+        let word_key = if word.chars().any(char::is_uppercase) {
+            self.push_lower(word)
+        } else {
+            word_orig
+        };
+        let definition_span = self.push_str(definition);
+        self.forward.push(Entry {
+            key: word_key,
+            value: definition_span,
+        });
+
         // 反向索引按单个义项建键：去掉音标/词性/标签前缀并拆分多个义项，
         // 这样"苹果"能命中 `apple<TAB>/ˈæpl/ n. 苹果, 家伙` 这类释义。
-        for meaning in split_meanings(definition) {
-            let words = reverse.entry(meaning.to_lowercase()).or_default();
-            // 同一单词的大小写变体只保留第一条。
-            if !words.iter().any(|item| item.eq_ignore_ascii_case(word)) {
-                words.push(word.to_string());
-            }
+        for_each_meaning(definition, |meaning| {
+            let key = if meaning.chars().any(char::is_uppercase) {
+                self.push_lower(meaning)
+            } else {
+                self.push_str(meaning)
+            };
+            self.reverse.push(Entry {
+                key,
+                value: word_orig,
+            });
+        });
+    }
+
+    fn finish(self) -> Index {
+        let Builder {
+            mut arena,
+            mut forward,
+            mut reverse,
+        } = self;
+        // 稳定排序：同一个键下保持文件中的释义/词条顺序。
+        forward.sort_by(|a, b| a.key.get(&arena).cmp(b.key.get(&arena)));
+        reverse.sort_by(|a, b| a.key.get(&arena).cmp(b.key.get(&arena)));
+        // 预留容量通常有富余，收缩到实际大小以降低常驻内存。
+        forward.shrink_to_fit();
+        reverse.shrink_to_fit();
+        arena.shrink_to_fit();
+        Index {
+            arena,
+            forward,
+            reverse,
         }
     }
-    (forward, reverse)
+}
+
+impl Index {
+    fn lookup_forward(&self, word: &str) -> Option<String> {
+        let lower = word.to_lowercase();
+        if let Some(text) = self.forward_text(&lower) {
+            return Some(text);
+        }
+        self.forward_text(strip_query_punctuation(&lower))
+            .filter(|_| {
+                let stripped = strip_query_punctuation(&lower);
+                !stripped.is_empty() && stripped != lower
+            })
+    }
+
+    fn lookup_reverse(&self, word: &str) -> Option<String> {
+        let lower = word.to_lowercase();
+        if let Some(text) = self.reverse_text(&lower) {
+            return Some(text);
+        }
+        self.reverse_text(strip_query_punctuation(&lower))
+            .filter(|_| {
+                let stripped = strip_query_punctuation(&lower);
+                !stripped.is_empty() && stripped != lower
+            })
+    }
+
+    fn forward_text(&self, key: &str) -> Option<String> {
+        let mut index = lower_bound(&self.forward, &self.arena, key);
+        let mut definitions: Vec<&str> = Vec::new();
+        while index < self.forward.len()
+            && self.forward[index].key.get(&self.arena) == key
+        {
+            let definition = self.forward[index].value.get(&self.arena);
+            if !definitions.iter().any(|item| *item == definition) {
+                definitions.push(definition);
+            }
+            index += 1;
+        }
+        if definitions.is_empty() {
+            None
+        } else {
+            Some(definitions.join("\n"))
+        }
+    }
+
+    fn reverse_text(&self, key: &str) -> Option<String> {
+        let mut index = lower_bound(&self.reverse, &self.arena, key);
+        let mut words: Vec<&str> = Vec::new();
+        while index < self.reverse.len() && self.reverse[index].key.get(&self.arena) == key {
+            let word = self.reverse[index].value.get(&self.arena);
+            // 同一词条的大小写变体只保留第一条。
+            if !words.iter().any(|item| item.eq_ignore_ascii_case(word)) {
+                words.push(word);
+            }
+            index += 1;
+        }
+        if words.is_empty() {
+            None
+        } else {
+            Some(words.join("\n"))
+        }
+    }
+}
+
+/// 返回 `entries` 中第一个 key >= `key` 的位置。
+fn lower_bound(entries: &[Entry], arena: &str, key: &str) -> usize {
+    let mut low = 0;
+    let mut high = entries.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if entries[mid].key.get(arena) < key {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+fn strip_query_punctuation(query: &str) -> &str {
+    query.trim_end_matches(|ch: char| !ch.is_alphanumeric() && !ch.is_whitespace())
 }
 
 /// 去掉释义开头的音标 `/.../`、方括号标签 `[医]`、`【圣经】` 和词性标记
@@ -198,12 +377,11 @@ fn strip_markers(text: &str) -> &str {
     rest
 }
 
-/// 把一条释义拆成可独立检索的义项：按 `；`、`，`、`、`、`;` 以及
-/// "逗号+空格"（ECDICT 义项间的常见分隔）切分；不带空格的逗号
-/// （如"使(马,鹰等)戴头罩"）不拆。
-fn split_meanings(definition: &str) -> Vec<&str> {
+/// 把一条释义拆成可独立检索的义项依次回调：按 `；`、`，`、`、`、`;`
+/// 以及"逗号+空格"（ECDICT 义项间的常见分隔）切分；不带空格的逗号
+/// （如"使(马,鹰等)戴头罩"）不拆。用回调避免为每行分配 Vec。
+fn for_each_meaning<'a>(definition: &'a str, mut emit: impl FnMut(&'a str)) {
     let text = strip_markers(definition);
-    let mut meanings = Vec::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
@@ -214,18 +392,17 @@ fn split_meanings(definition: &str) -> Vec<&str> {
             _ => false,
         };
         if is_sep {
-            push_meaning(&mut meanings, text, start, idx);
+            emit_fragment(&mut emit, text, start, idx);
             start = idx + ch.len_utf8();
         }
     }
-    push_meaning(&mut meanings, text, start, text.len());
-    meanings
+    emit_fragment(&mut emit, text, start, text.len());
 }
 
-fn push_meaning<'a>(out: &mut Vec<&'a str>, text: &'a str, start: usize, end: usize) {
+fn emit_fragment<'a>(emit: &mut impl FnMut(&'a str), text: &'a str, start: usize, end: usize) {
     let fragment = text[start..end].trim();
     if !fragment.is_empty() {
-        out.push(fragment);
+        emit(fragment);
     }
 }
 
@@ -249,19 +426,6 @@ fn normalize_query(text: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_string())
-}
-
-fn find<'a>(map: &'a HashMap<String, Vec<String>>, word: &str) -> Option<&'a Vec<String>> {
-    let lower = word.to_lowercase();
-    if let Some(entries) = map.get(&lower) {
-        return Some(entries);
-    }
-    // 去掉末尾标点再试一次：选区常带句号、叹号等。
-    let stripped = lower.trim_end_matches(|ch: char| !ch.is_alphanumeric() && !ch.is_whitespace());
-    if stripped.is_empty() || stripped == lower {
-        return None;
-    }
-    map.get(stripped)
 }
 
 /// 词典语言与当前语言是否匹配。
@@ -319,6 +483,10 @@ fn display_name(entry: &DictionaryConfig) -> String {
 mod tests {
     use super::*;
 
+    fn parse_lines(text: &str) -> Index {
+        parse_reader(std::io::Cursor::new(text), text.len()).expect("valid utf8")
+    }
+
     #[test]
     fn splits_entries_by_separators() {
         assert_eq!(split_entry("hello\t你好"), Some(("hello", "你好")));
@@ -333,21 +501,35 @@ mod tests {
 
     #[test]
     fn parses_lines_into_indexes() {
-        let (forward, reverse) = parse_lines(
-            "# 注释\n\nhello\t你好\nHELLO\t你好\napple pie\t苹果派\nlonely\n",
-        );
+        let index =
+            parse_lines("# 注释\n\nhello\t你好\nHELLO\t你好\napple pie\t苹果派\nlonely\n");
         // 大小写合并到同一条目，重复释义去重。
-        assert_eq!(forward["hello"], vec!["你好"]);
-        assert_eq!(forward["apple pie"], vec!["苹果派"]);
-        assert_eq!(reverse["你好"], vec!["hello"]);
-        assert_eq!(reverse["苹果派"], vec!["apple pie"]);
+        assert_eq!(index.lookup_forward("hello").as_deref(), Some("你好"));
+        assert_eq!(index.lookup_forward("apple pie").as_deref(), Some("苹果派"));
+        assert_eq!(index.lookup_reverse("你好").as_deref(), Some("hello"));
+        assert_eq!(index.lookup_reverse("苹果派").as_deref(), Some("apple pie"));
         // 没有释义的行会被跳过。
-        assert!(!forward.contains_key("lonely"));
+        assert!(index.lookup_forward("lonely").is_none());
+    }
+
+    #[test]
+    fn merges_definitions_and_words_in_order() {
+        let index = parse_lines(
+            "apple\t苹果\napple\t苹果\napple\t苹果公司\napple\t苹果派\napples\t苹果\n",
+        );
+        assert_eq!(
+            index.lookup_forward("apple").as_deref(),
+            Some("苹果\n苹果公司\n苹果派")
+        );
+        assert_eq!(
+            index.lookup_reverse("苹果").as_deref(),
+            Some("apple\napples")
+        );
     }
 
     #[test]
     fn splits_ecdict_style_definitions_for_reverse_lookup() {
-        let (_, reverse) = parse_lines(
+        let index = parse_lines(
             "apple\t/'æpl/ n. 苹果, 家伙\n\
              apple\t[医] 苹果\n\
              good\t/gud/ a. 好的, 优良的\n\
@@ -356,18 +538,27 @@ mod tests {
              cover\t/v/ vt. 覆盖；使(马,鹰等)戴头罩\n",
         );
         // 音标、词性、方括号标签被去掉，单个义项可检索。
-        assert_eq!(reverse["苹果"], vec!["apple"]);
-        assert_eq!(reverse["家伙"], vec!["apple"]);
-        assert_eq!(reverse["好的"], vec!["good"]);
-        assert_eq!(reverse["优良的"], vec!["good"]);
-        assert_eq!(reverse["罩"], vec!["hood"]);
-        assert_eq!(reverse["风帽"], vec!["hood"]);
-        assert_eq!(reverse["血清素"], vec!["5-hydroxytryptamine"]);
-        assert_eq!(reverse["血清紧张素"], vec!["5-hydroxytryptamine"]);
+        assert_eq!(index.lookup_reverse("苹果").as_deref(), Some("apple"));
+        assert_eq!(index.lookup_reverse("家伙").as_deref(), Some("apple"));
+        assert_eq!(index.lookup_reverse("好的").as_deref(), Some("good"));
+        assert_eq!(index.lookup_reverse("优良的").as_deref(), Some("good"));
+        assert_eq!(index.lookup_reverse("罩").as_deref(), Some("hood"));
+        assert_eq!(index.lookup_reverse("风帽").as_deref(), Some("hood"));
+        assert_eq!(
+            index.lookup_reverse("血清素").as_deref(),
+            Some("5-hydroxytryptamine")
+        );
+        assert_eq!(
+            index.lookup_reverse("血清紧张素").as_deref(),
+            Some("5-hydroxytryptamine")
+        );
         // 不带空格的半角逗号不拆，整体作为一个义项。
-        assert!(reverse.contains_key("使(马,鹰等)戴头罩"));
+        assert_eq!(
+            index.lookup_reverse("使(马,鹰等)戴头罩").as_deref(),
+            Some("cover")
+        );
         // 整条释义（含音标/词性）不再作为反向键。
-        assert!(!reverse.contains_key("/'æpl/ n. 苹果, 家伙"));
+        assert!(index.lookup_reverse("/'æpl/ n. 苹果, 家伙").is_none());
     }
 
     #[test]
@@ -390,10 +581,10 @@ mod tests {
 
     #[test]
     fn strips_trailing_punctuation_when_looking_up() {
-        let (forward, _) = parse_lines("hello\t你好\n");
-        assert_eq!(find(&forward, "hello.").unwrap(), &vec!["你好".to_string()]);
-        assert_eq!(find(&forward, "HELLO!").unwrap(), &vec!["你好".to_string()]);
-        assert!(find(&forward, "goodbye").is_none());
+        let index = parse_lines("hello\t你好\n");
+        assert_eq!(index.lookup_forward("hello.").as_deref(), Some("你好"));
+        assert_eq!(index.lookup_forward("HELLO!").as_deref(), Some("你好"));
+        assert!(index.lookup_forward("goodbye").is_none());
     }
 
     #[test]
